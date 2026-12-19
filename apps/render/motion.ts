@@ -1,0 +1,373 @@
+import type { Point, Row } from '@ra2remake/engine/modules/tactics/api.js'
+import { building } from '@ra2remake/engine/modules/tactics/api.js'
+import type { Rules, Signal } from '@ra2remake/engine/modules/tactics/api.js'
+import type { ActorStyle } from '../bridge.js'
+
+export interface MotionSource {
+  readonly time: number
+  readonly catalog: NonNullable<Rules['strategy']>['products']
+  readonly rules: Rules
+  readonly sprites: { actor(type: string): ActorStyle | undefined }
+  readonly firing: ReadonlyMap<
+    number,
+    { tick: number; signal: Extract<Signal, { type: 'battle:trace' }> }
+  >
+  row(id: number): Row | undefined
+}
+export interface MotionFrame extends MotionSource {
+  readonly motion: ReadonlyMap<number, Motion>
+  readonly previous: ReadonlyMap<number, Row>
+}
+export interface Projection {
+  iso(p: Point): Point
+}
+
+// Retained strictly on the viewer side, and only while an actor remains visible.
+// Keep the last tick's headings even for vehicles shooting while travelling.
+export function isEngine(g: Pick<MotionSource, 'catalog' | 'rules'>, row: Row) {
+  const group = g.catalog[row.type]!.group
+  return (group === 'vehicle' || group === 'naval') && g.rules.units[row.type]!.movement !== 'air'
+}
+export interface Motion {
+  engineStart?: number
+  rolling?: boolean
+  moving: number
+  stance: number
+  landed: number
+  attached: number
+  raised: number
+  lowered: number
+  hit: number
+  charge: number
+  launch: number
+  garrison: number
+  activity: number
+  active: boolean
+  stopped: number
+  trigger: number
+  phase: number
+  body: number
+  desired: number
+  priorBody: number
+  aim: number
+  priorAim: number
+}
+export function heading(a: Point, b: Point) {
+  return ((Math.atan2(b.y - a.y, b.x - a.x) * 4) / Math.PI + 10) % 8
+}
+export function rotate(from: number, to: number, amount: number) {
+  if (from === to && from >= 0 && from < 8) return (from + 8) % 8
+  const turn = ((to - from + 12) % 8) - 4
+  return (from + turn * amount + 8) % 8
+}
+// Use the shortest turn on the eight-direction circle. A weapon already
+// released by the simulation must still line up with its observed muzzle.
+export function turn(from: number, to: number, step: number | undefined) {
+  if (!step) return to
+  const delta = ((to - from + 12) % 8) - 4
+  return Math.abs(delta) <= step ? to : (from + Math.sign(delta) * step + 8) % 8
+}
+export function direction(angle: number) {
+  return Math.round(angle * 4 + 32) % 32
+}
+// Only the animation clock runs for a settled, unoccupied neutral building.
+// Check both samples so starting AND ending an action reaches updateMotion
+// and the host's transition sounds. Animated damage, flags, etc. still draw.
+function passive(m: NonNullable<Row['combat']>) {
+  return (
+    m.hull === undefined &&
+    !m.moving &&
+    !m.warming &&
+    !m.working &&
+    !m.disabled &&
+    !m.passengers &&
+    !m.lifted &&
+    !m.recharge &&
+    !m.attached &&
+    !m.gate
+  )
+}
+export function advanceIdleBuilding(
+  source: Pick<MotionSource, 'catalog' | 'firing' | 'time'>,
+  r: Row,
+  before: Row | undefined,
+  prior: Motion | undefined,
+) {
+  if (
+    !prior ||
+    !before ||
+    r.owner ||
+    before.owner ||
+    r.own ||
+    before.own ||
+    r.type !== before.type ||
+    r.hp !== before.hp ||
+    r.x !== before.x ||
+    r.y !== before.y ||
+    !building(source.catalog[r.type]!) ||
+    source.firing.has(r.id) ||
+    prior.active ||
+    prior.rolling ||
+    prior.engineStart === source.time ||
+    prior.trigger !== -1000
+  )
+    return false
+  const m = r.combat,
+    old = before.combat
+  if (
+    !m ||
+    !old ||
+    !passive(m) ||
+    !passive(old) ||
+    old.facing !== m.facing ||
+    old.parked !== m.parked ||
+    old.deployed !== m.deployed ||
+    prior.body !== m.facing ||
+    prior.aim !== m.facing ||
+    prior.desired !== m.facing
+  )
+    return false
+  prior.priorAim = prior.aim
+  prior.priorBody = prior.body
+  prior.phase++
+  return true
+}
+
+export function updateMotion(
+  g: MotionSource,
+  r: Row,
+  before: Row | undefined,
+  prior: Motion | undefined,
+) {
+  const m = r.combat!
+  const d = g.catalog[r.type]!
+  const style = g.sprites.actor(r.type)
+  const tick = g.time
+  const priorMeta = before?.combat
+  const body =
+    m.hull !== undefined
+      ? m.hull / 32
+      : m.moving
+        ? heading(r, m.moving)
+        : style?.turret && prior
+          ? prior.desired
+          : m.facing
+  const order = r.own?.order
+  const fire = g.firing.get(r.id)
+  const target =
+    order?.kind === 'attack'
+      ? g.row(order.target)
+      : order?.kind === 'bombard'
+        ? order.destination
+        : undefined
+  // A free turret follows the hull through the pivot. A target or a live
+  // shot can still slew it independently of the tracks.
+  const tracking = !!target || !!(fire && tick - fire.tick < 12)
+  const aligned =
+    m.hull !== undefined && !tracking && (!!m.moving || priorMeta?.hull !== m.hull || !!priorMeta?.moving)
+  const aim = aligned
+    ? body
+    : target
+      ? heading(r, target)
+      : fire && tick - fire.tick < 12
+        ? heading(fire.signal, { x: fire.signal.aimX, y: fire.signal.aimY })
+        : m.facing
+  if (!prior || !before || !priorMeta || before.type !== r.type) {
+    return {
+      moving: tick,
+      rolling: !!m.moving,
+      stance: -1000,
+      landed: -1000,
+      attached: tick,
+      raised: -1000,
+      lowered: -1000,
+      hit: -1000,
+      charge: -1000,
+      launch: -1000,
+      garrison: -1000,
+      activity: -1000,
+      active: false,
+      stopped: tick,
+      trigger: m.warming ? tick : -1000,
+      phase: 0,
+      body,
+      desired: body,
+      priorBody: body,
+      aim,
+      priorAim: aim,
+    }
+  }
+  prior.priorBody = prior.body
+  prior.desired = body
+  const rate = style?.voxel || style?.turret ? style.turn : 0
+  prior.body =
+    m.hull !== undefined
+      ? body
+      : fire?.tick === tick && !style?.turret && !m.moving
+        ? aim
+        : turn(prior.body, body, rate)
+  prior.priorAim = prior.aim
+  prior.aim = aligned || fire?.tick === tick ? aim : turn(prior.aim, aim, rate)
+  if (m.deployed !== priorMeta.deployed) prior.stance = tick
+  if (m.attached !== priorMeta.attached) prior.attached = tick
+  if (m.lifted !== priorMeta.lifted) {
+    if (m.lifted) prior.raised = tick
+    else prior.lowered = tick
+  }
+  if (m.parked !== priorMeta.parked) prior.landed = tick
+  // A completed step clears motor.next for one tick. This is still the
+  // same run, even at the boundary of two consecutive move orders.
+  const stepped = !!priorMeta.moving && (before.x !== r.x || before.y !== r.y)
+  // A chassis pivot between two path segments is part of the same run.
+  // Being towed, however, never starts the victim's own engine.
+  const turning = m.hull !== undefined && m.hull !== priorMeta.hull
+  const rolling = !m.lifted && !m.disabled && (!!m.moving || stepped || (!!prior.rolling && turning))
+  if (rolling && !prior.rolling) {
+    prior.moving = tick
+    prior.engineStart = tick
+  }
+  prior.rolling = rolling
+  if (r.hp < before.hp) prior.hit = tick
+  if (!!m.passengers !== !!priorMeta.passengers) prior.garrison = tick
+  if (m.warming && !priorMeta.warming) prior.trigger = tick
+  if (!m.warming && !priorMeta.warming && fire?.tick !== tick && (!fire || fire.tick < prior.trigger))
+    prior.trigger = -1000
+  if (priorMeta.warming && !m.warming && fire?.tick !== tick) prior.trigger = -1000
+  if (!m.disabled) prior.phase++
+  if (m.working !== priorMeta.working) {
+    prior.activity = tick
+    prior.active = m.working
+  }
+  const charge = r.own?.status?.charge ?? m.recharge?.charge
+  const oldCharge = before.own?.status?.charge ?? priorMeta.recharge?.charge
+  if (charge !== undefined && oldCharge !== undefined) {
+    if (charge === d.charge && oldCharge !== d.charge) prior.charge = tick
+    if (charge < oldCharge) prior.launch = tick
+  }
+  if (
+    m.moving ||
+    m.working ||
+    m.warming ||
+    fire?.tick === tick ||
+    priorMeta.moving ||
+    m.deployed !== priorMeta.deployed
+  )
+    prior.stopped = tick
+  return prior
+}
+
+export function subcell(pos: Point, slot: number) {
+  return { x: pos.x + (slot === 2 ? 12 : slot === 3 ? -12 : 0), y: pos.y + (slot === 4 ? 7 : -2) }
+}
+const lerp = (a: number, b: number, f: number) => a + (b - a) * f
+function position(land: Projection, row: Row, infantry: boolean) {
+  const meta = row.combat!
+  const p = land.iso(row)
+  const next = meta.moving ?? meta.rest
+  if (next) {
+    const end = land.iso(next)
+    p.x = lerp(p.x, end.x, meta.travel / 1000)
+    p.y = lerp(p.y, end.y, meta.travel / 1000)
+  }
+  return infantry ? subcell(p, meta.subcell) : p
+}
+export function interpolate(
+  land: Projection,
+  r: Row,
+  prior: Row | undefined,
+  infantry: boolean,
+  f: number,
+) {
+  const p = position(land, r, infantry)
+  if (
+    f >= 1 ||
+    !prior?.combat ||
+    prior.type !== r.type ||
+    prior.owner !== r.owner ||
+    Math.abs(prior.x - r.x) > 1 ||
+    Math.abs(prior.y - r.y) > 1
+  )
+    return p
+  // A stationary actor with no remaining partial step has identical
+  // endpoints. The current deck height applies to both samples.
+  if (
+    r.x === prior.x &&
+    r.y === prior.y &&
+    r.under === prior.under &&
+    !r.combat?.moving &&
+    !r.combat?.rest &&
+    !prior.combat.moving &&
+    !prior.combat.rest &&
+    (!infantry || r.combat?.subcell === prior.combat.subcell)
+  )
+    return p
+  const old = position(land, prior, infantry)
+  p.x = lerp(old.x, p.x, f)
+  p.y = lerp(old.y, p.y, f)
+  return p
+}
+export interface Sprite {
+  row: Row
+  pos: Point
+  air: boolean
+  drop?: number
+  lift: number
+  heading: number
+  aim: number
+  building: boolean
+  open?: boolean
+  roof?: boolean
+  launched?: boolean
+  cheer?: number
+  pose?: { key: string; frame: number } | undefined
+}
+
+export function sprite(game: MotionFrame, land: Projection, row: Row, f: number, now: number): Sprite {
+  const meta = row.combat!,
+    d = game.catalog[row.type]!
+  const motion = game.motion.get(row.id),
+    style = game.sprites.actor(row.type)
+  const flying = game.rules.units[row.type]!.movement === 'air'
+  const altitude = meta.takeoff
+    ? Math.min(
+        1,
+        Math.max(0, (now - meta.takeoff.climb) / Math.max(1, meta.takeoff.end - meta.takeoff.climb)),
+      )
+    : Math.min(1, Math.max(0, (now - (motion?.landed ?? -1000)) / 6))
+  const floating = meta.lifted
+    ? Math.min(1, Math.max(0, (now - (motion?.raised ?? -1000)) / 8))
+    : Math.max(0, 1 - (now - (motion?.lowered ?? -1000)) / 6)
+  const lift = flying
+    ? (meta.parked && !meta.takeoff ? 1 - altitude : altitude) *
+      ((style?.lift ?? 55) + (style?.steady ? 0 : 2 * Math.sin((now + row.id) * 0.18)))
+    : floating
+      ? floating * (40 + Math.sin((now + row.id) * 0.4) * 3)
+      : 0
+  const drop = meta.landing !== undefined && meta.landing > now
+  const age = drop ? Math.max(0, 60 + now - meta.landing!) : 0
+  const pos = interpolate(
+    land,
+    row,
+    game.previous.get(row.id),
+    d.group === 'infantry' && (!flying || meta.parked),
+    f,
+  )
+  if (meta.inbound) {
+    const angle = ((meta.inbound.heading - 2) * Math.PI) / 4
+    const dx = Math.round(Math.cos(angle)),
+      dy = Math.round(Math.sin(angle)),
+      offset = 4 * Math.max(0, 1 - (now - meta.inbound.start) / 45) ** 2
+    pos.x -= 30 * (dx - dy) * offset
+    pos.y -= 15 * (dx + dy) * offset
+  }
+  return {
+    row,
+    pos,
+    air: lift > 0 || !!drop,
+    lift: drop ? 90 * (1 - age / 60) : lift,
+    building: building(d),
+    ...(drop ? { drop: age * 0.3 } : {}),
+    heading: motion ? rotate(motion.priorBody, motion.body, f) : meta.facing,
+    aim: motion ? rotate(motion.priorAim, motion.aim, f) : meta.facing,
+  }
+}

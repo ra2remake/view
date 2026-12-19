@@ -1,0 +1,231 @@
+import type { TraceStyle } from '../bridge.js'
+import type { MotionSource, Motion, Sprite } from './motion.js'
+import { direction } from './motion.js'
+import type { Point } from '@ra2remake/engine/modules/tactics/api.js'
+import type { SpriteBank } from './textures.js'
+
+export interface PoseSource extends Pick<MotionSource, 'rules' | 'time' | 'firing' | 'catalog'> {
+  readonly broken?: ReadonlySet<number>
+  readonly motion: ReadonlyMap<number, Motion>
+  readonly sprites: Pick<
+    SpriteBank<unknown, unknown>,
+    'actor' | 'size' | 'duration' | 'sample' | 'trace' | 'exists'
+  >
+}
+export function isWater(
+  g: Pick<MotionSource, 'rules'> & { readonly broken?: ReadonlySet<number> },
+  p: Point,
+) {
+  const k = p.y * g.rules.map.width + p.x
+  const tile =
+    (g.broken?.has(k) && g.rules.map.match?.underDeck?.[k]?.[0]) || g.rules.map.tiles[p.y]?.[p.x]
+  return !!tile && !!g.rules.terrain[tile]?.marine
+}
+
+// A cell spans 256 leptons along each map axis.
+export function mount(angle: number, forward: number, side = 0, height = 0): Point {
+  const a = ((angle - 2) * Math.PI) / 4
+  const x = Math.cos(a) * forward - Math.sin(a) * side
+  const y = Math.sin(a) * forward + Math.cos(a) * side
+  return { x: ((x - y) * 30) / 256, y: ((x + y) * 15 - 36.74 * height) / 256 }
+}
+
+export function rocketPose(style: TraceStyle, bearing: number, pitch: number) {
+  const steps = style.tilt!.steps
+  const angle = Math.round(Math.max(-1, Math.min(1, pitch)) * steps)
+  return style.projectile + ':pitch' + angle + ':dir' + direction(bearing)
+}
+
+export function mobilePose(g: PoseSource, s: Sprite, now: number) {
+  const r = s.row,
+    meta = r.combat!,
+    key = 'actor:' + r.type
+  const b = g.sprites,
+    style = b.actor(r.type)
+  const motion = g.motion.get(r.id)!
+  const shot = g.firing.get(r.id)
+  const elapsed = now - (shot?.tick ?? -1000)
+  const d = direction(s.heading)
+  const moving = !!meta.moving
+  const task = r.own?.status?.mission
+  const docked = task?.kind === 'gather' && task.returning && meta.working
+  if (style?.voxel) {
+    const transition = key + ':deploy'
+    const since = now - motion.stance
+    const frames = b.size(transition)
+    const switching = frames && since >= 0
+    if (switching && meta.deployed && since >= 6 && since < 6 + b.duration(transition))
+      return { key: transition, frame: b.sample(transition, since - 6, 'once') }
+    if (switching && !meta.deployed && since < 6)
+      return { key: transition, frame: Math.max(0, frames - 1 - Math.floor((frames * since) / 6)) }
+    const gun = g.rules.units[r.type]!.weapons[0]
+    const raising = meta.warming && gun && b.trace(gun)?.tilt
+    const reload = shot ? (g.rules.weapons[shot.signal.weapon]?.rof ?? 20) : 0
+    const alt =
+      (meta.deployed && !(switching && since < 6)) || docked
+        ? ':unload'
+        : raising || (shot && elapsed < reload)
+          ? ':empty'
+          : ''
+    const id = (alt && b.exists(key + alt + ':0') ? key + alt : key) + ':dir' + d
+    return { key: id, frame: now * 0.9 }
+  }
+  const facing = Math.round((!moving && elapsed < 12 ? s.aim : s.heading) + 8) % 8
+  const wet = isWater(g, r)
+  const base = key + ':'
+  const label = (pose: string) => base + pose + ':' + facing
+  const available = (pose: string) => b.size(label(pose)) > 0
+  const choose = (pose: string, t: number, repeat = true) => {
+    const id = label(pose)
+    return { key: id, frame: b.sample(id, t, repeat ? 'loop' : 'once') }
+  }
+  if (s.cheer !== undefined && !moving && available('cheer') && s.cheer < b.duration(label('cheer')))
+    return choose('cheer', s.cheer, false)
+  if (s.drop !== undefined && available('paradrop')) return choose('paradrop', s.drop)
+  const stance = meta.deployed ? 'deploy' : 'undeploy'
+  const since = now - motion.stance
+  if (motion.stance !== -1000 && since < b.duration(label(stance))) return choose(stance, since, false)
+  const injured = now - motion.hit
+  const prone = style?.prone && !meta.deployed && !s.air && !wet && injured < 42
+  const secondary = shot && style?.secondary.includes(shot.signal.weapon)
+  const animationAge =
+    meta.warming ||
+    (shot && motion.trigger >= 0 && shot.tick === motion.trigger + g.rules.units[r.type]!.windup)
+      ? now - motion.trigger
+      : elapsed
+  const firing = meta.deployed
+    ? 'deployedfire'
+    : s.air
+      ? 'firefly'
+      : wet
+        ? 'wetattack'
+        : prone
+          ? secondary
+            ? 'secondaryprone'
+            : 'fireprone'
+          : secondary
+            ? 'secondaryfire'
+            : 'fireup'
+  const pose = (meta.warming || shot) && available(firing) ? firing : 'fireup'
+  if (
+    (meta.warming || (shot && animationAge < Math.max(3, b.duration(label(pose))))) &&
+    available(pose) &&
+    (!moving || s.air || style?.naval)
+  )
+    return choose(pose, animationAge, false)
+  if (meta.working && available('shovel')) return choose('shovel', now - motion.activity)
+  if (prone && !moving && injured < b.duration(label('down'))) return choose('down', injured, false)
+  if (
+    !prone &&
+    !moving &&
+    !s.air &&
+    !wet &&
+    !meta.deployed &&
+    style?.prone &&
+    injured >= 42 &&
+    motion.hit !== -1000 &&
+    injured < 42 + b.duration(label('up'))
+  )
+    return choose('up', injured - 42, false)
+  if (moving) {
+    const pose = s.air ? 'fly' : wet ? 'swim' : prone ? 'crawl' : r.own?.status?.cargo ? 'carry' : 'walk'
+    if (available(pose)) return choose(pose, now - motion.moving)
+    if (available('walk')) return choose('walk', now - motion.moving)
+  }
+  if (meta.deployed && available('deployed')) return choose('deployed', now - motion.stance)
+  if (s.air && available('hover')) return choose('hover', now + r.id)
+  if (style?.naval && available('walk'))
+    return { key: label('walk'), frame: (now + r.id) * (style.idleRate ?? 0.25) }
+  if (prone && available('prone')) return choose('prone', injured)
+  const resting = now - motion.stopped
+  const loop = (resting + 17 * r.id) % 150
+  const idle = (wet ? 'wetidle' : 'idle') + ((Math.floor((resting + 17 * r.id) / 150) % 2) + 1)
+  if (!meta.disabled && resting > 36 && loop < b.duration(label(idle))) return choose(idle, loop, false)
+  if (wet && available('tread')) return choose('tread', now + r.id)
+  return choose('ready', now)
+}
+
+export function makeFrame(g: PoseSource, s: Sprite, now: number) {
+  const key = 'actor:' + s.row.type + ':make'
+  const progress = s.row.combat?.construction
+  if (!progress || now >= progress.end) return
+  const duration = g.sprites.duration(key)
+  if (!duration) return
+  // Simulation time survives observer changes and batched steps. Scale custom
+  // artwork to that interval even if the replacement clip has another length.
+  const age = (Math.max(0, now - progress.start) * duration) / (progress.end - progress.start)
+  return { key, frame: g.sprites.sample(key, age) }
+}
+
+const zero = { x: 0, y: 0 }
+export function turret<T>(
+  c: T,
+  g: PoseSource & { sprites: Pick<SpriteBank<T, unknown>, 'draw'> },
+  s: Sprite,
+  now: number,
+  x: number,
+  y: number,
+  model = s.row.type,
+) {
+  const b = g.sprites,
+    style = b.actor(model),
+    turret = style?.turret,
+    r = s.row
+  const alt = s.pose?.key.includes(':unload:dir') ? ':unload' : ''
+  if (!turret && !alt) return
+  const key = 'actor:' + model + alt
+  const shot = g.firing.get(r.id)
+  const since = now - (shot?.tick ?? -1000)
+  const mode = g.catalog[r.own?.status?.firstPassenger ?? '']?.passengerMode
+  const index = turret?.variants[mode ?? shot?.signal.weapon ?? 0] ?? ''
+  const pivot = turret?.offset ? mount(s.heading, turret.offset) : zero
+  const angle = style?.spinning ? now * (s.building ? 0.25 : 0.15) : s.aim
+  const dir = ':dir' + direction(angle)
+  x += pivot.x + (turret?.x ?? 0)
+  y += pivot.y + (turret?.y ?? 0)
+  const head = key + ':turret' + index + dir
+  const spin = since < 8 ? now * (s.building ? 1.5 : 0.9) : 0
+  let recoil = 0
+  if (turret && since >= 0) {
+    const [compress, hold, recover] = turret.frames
+    recoil =
+      turret.barrel *
+      Math.max(
+        0,
+        Math.min(
+          1,
+          (since + 0.5) / Math.max(1, compress),
+          1 - (since - compress - hold) / Math.max(1, recover),
+        ),
+      )
+  }
+  const barrel = key + ':barrel' + dir
+  const offset = recoil ? mount(angle, (-recoil * 256) / 42.43) : zero
+  const back = (angle >= 5 && angle < 8) || angle <= 1
+  if (back) b.draw(c, barrel, x + offset.x, y + offset.y, paintOwner(r), spin)
+  if (!b.draw(c, head, x, y, paintOwner(r), spin) && alt)
+    b.draw(c, 'actor:' + model + ':turret' + dir, x, y, paintOwner(r), spin)
+  if (!back) b.draw(c, barrel, x + offset.x, y + offset.y, paintOwner(r), spin)
+}
+
+export function paintOwner(r: { owner: number; neutral?: string }) {
+  return r.owner || (r.neutral === 'neutral' ? -1 : r.neutral === 'special' ? -2 : 0)
+}
+
+// Shadow and ground passes precede this stable back-to-front body sort.
+export function actorDepth(g: Pick<MotionSource, 'rules' | 'catalog'>, sprite: Sprite, now: number) {
+  const { pos, row: r, air } = sprite,
+    d = g.catalog[r.type]!
+  return (
+    pos.y +
+    (r.combat?.takeoff && now < r.combat.takeoff.end
+      ? 0
+      : air || r.combat?.parked
+        ? 10000
+        : sprite.building && g.rules.units[r.type]!.tags.includes('depot')
+          ? -1
+          : sprite.open || sprite.roof
+            ? (d.width + Math.floor(d.height / 2) - 1) * 15
+            : (d.width + d.height - 2) * 9)
+  )
+}
