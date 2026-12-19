@@ -149,6 +149,7 @@ export interface MissingMedia {
   destination: string
 }
 export interface BattleCatalog {
+  bots?: import('@ra2remake/engine/apps/bridge.js').BotType[]
   missingMods?: string[]
   unavailable?: Record<string, string[]>
   unitNames?: Record<'ra2' | 'yr', Record<string, LocalNames & { source: string }>>

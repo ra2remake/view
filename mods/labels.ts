@@ -2,8 +2,10 @@ import { tr, localTable } from './language.js'
 // Built-in menu translations. The roster itself comes from the active
 // country definitions. None of these strings are read by the simulator.
 export const titles: Record<string, string> = localTable(() => ({
+  'ww:expansion-maps': tr('扩展地图库'),
   'ww:community-maps': tr('社区地图库'),
   'ww:official-maps': tr('官方地图库'),
+  'lab:bots': 'Bots',
   'ww:mechanics': tr('原版 · 通用规则'),
   'ww:ra2': tr('原版 · 国家与单位'),
   'ww:yr-mechanics': tr('尤里的复仇 · 规则增量'),

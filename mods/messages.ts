@@ -11,6 +11,7 @@ export const messages: Record<string, readonly [en: string, traditional: string]
     '無法使用 · 缺少依賴或版本不符 · {0}',
   ],
   '未安装 · {0}': ['Not installed · {0}', '未安裝 · {0}'],
+  扩展地图库: ['Expansion maps', '擴展地圖庫'],
   社区地图库: ['Community maps', '社群地圖庫'],
   用户地图库: ['My maps', '使用者地圖庫'],
   '选择游戏安装目录，或直接选择 YR 文件夹。只读取指定的 MIX 和音乐文件，保留已有资源。': [
@@ -864,11 +865,14 @@ export const messages: Record<string, readonly [en: string, traditional: string]
   发展: ['Expansion', '發展'],
   经典: ['Classic', '經典'],
   生产测试: ['Showcase', '生產測試'],
-  '生产测试 · 建基地、各兵种少量生产，不主动进攻或使用超武。强力 · 自动选择战术，突击 · 快攻集火，发展 · 扩张推进，经典 · 原测试 BOT':
-    [
-      'Showcase builds a base and samples each unit without attacking or firing superweapons. Expert adapts, Rush focuses fire early, Expansion grows before advancing, Classic uses the original test AI.',
-      '生產測試 · 建基地、各兵種少量生產，不主動進攻或使用超武。強力 · 自動選擇戰術，突擊 · 快攻集火，發展 · 擴張推進，經典 · 原測試 BOT',
-    ],
+  '持续扩建并补充各类单位，不主动进攻或使用超武': [
+    'Expands and replenishes each unit type without attacking or firing superweapons',
+    '持續擴建並補充各類單位，不主動進攻或使用超武',
+  ],
+  自动选择战术: ['Adapts tactics', '自動選擇戰術'],
+  快攻集火: ['Rushes and focuses fire', '快攻集火'],
+  扩张推进: ['Expands before advancing', '擴張推進'],
+  '原测试 BOT': ['Original test AI', '原測試 BOT'],
   随机国家: ['Random country', '隨機國家'],
   随机盟军: ['Random Allies', '隨機盟軍'],
   随机苏军: ['Random Soviets', '隨機蘇軍'],
