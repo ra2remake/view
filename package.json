@@ -14,7 +14,8 @@
     "build": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@ra2remake/engine": "1.0.0"
+    "@ra2remake/engine": "1.0.0",
+    "@ra2remake/client": "1.0.0"
   },
   "devDependencies": {
     "@types/node": "22.20.8",

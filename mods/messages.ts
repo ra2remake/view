@@ -1,8 +1,10 @@
+import { onlineMessages } from './online-messages.js'
 import { editorMessages } from './editor-messages.js'
 
 // Source keys are Simplified Chinese. Each row adds English and Traditional Chinese.
 export const messages: Record<string, readonly [en: string, traditional: string]> = {
   ...editorMessages,
+  ...onlineMessages,
   官方地图库: ['Official maps', '官方地圖庫'],
 
   导入资源: ['Import assets', '匯入資源'],

@@ -149,6 +149,7 @@ export interface MissingMedia {
   destination: string
 }
 export interface BattleCatalog {
+  networkMods?: import('@ra2remake/engine/apps/network.js').ModRef[]
   bots?: import('@ra2remake/engine/apps/bridge.js').BotType[]
   missingMods?: string[]
   unavailable?: Record<string, string[]>

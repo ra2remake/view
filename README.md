@@ -1,7 +1,8 @@
 # 跨平台表现库
 
-只引用模拟端公开类型、规则查询和输入输出接口，不引用内容包或浏览器。`apps/seat.ts` 将玩家编号绑定到 `query / subscribe / send`。调用方必须提供获授权席位的适配器。回放定位后需重新订阅。
+引用模拟端公开接口和 `@ra2remake/client` 网络适配器，不依赖内容包或浏览器。`apps/seat.ts` 将玩家编号绑定到 `query / subscribe / send`。调用方必须提供获授权席位的适配器。回放定位后需重新订阅。
 
+- `apps/online.ts` 维护在线用户、房间席位、准备确认、观战、聊天和录像查询状态，按服务器支持的 MOD 和地图构造开局方案。
 - `apps/render` 实现等距投影、视锥裁剪、动画、运动插值、迷雾、地形和纹理。`textures.ts` 定义后端协议，`software.ts` 在普通像素数组上实现软件光栅绘制。
 - `apps/scene.ts` 将出生区清理和可用对象类型应用到场景装饰。`apps/bridge.ts` 描述场景、音效与媒体索引。
 - `apps/profile.ts` 负责选项默认值、校验和序列化，注入读取函数和 MOD 目录工厂。`apps/archive.ts` 提供资料存储协议和内存实现。`apps/library.ts` 用于资料库单位分类、武器和关联子武器查询。
@@ -23,7 +24,7 @@ const pixels = surface(1280, 720)
 
 ## 构建与迁移
 
-包名 `@ra2remake/view`。声明的运行和类型依赖包括 `@ra2remake/engine`。使用 Node.js 22.15 以上版本和 npm。多库工作区先在根目录执行 `npm ci` 和 `npm run build`。单独迁移时保留源码层级，将内部依赖按包名放入目标 npm workspace，先构建依赖，再在本库运行 `npm run build`。`dist` 提供 ESM，导入路径使用 `.js`。
+包名 `@ra2remake/view`。声明的运行和类型依赖包括 `@ra2remake/engine`、`@ra2remake/client`。使用 Node.js 22.15 以上版本和 npm。多库工作区先在根目录执行 `npm ci` 和 `npm run build`。单独迁移时保留源码层级，将内部依赖按包名放入目标 npm workspace，先构建依赖，再在本库运行 `npm run build`。`dist` 提供 ESM，导入路径使用 `.js`。
 
 本库有独立的 Git 历史，默认禁止 npm 发布。迁移时核对依赖版本和本地资源，发布前检查授权及 `npm pack --dry-run` 清单。
 

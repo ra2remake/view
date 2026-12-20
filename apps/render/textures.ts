@@ -1,25 +1,8 @@
 import { animationFrame, duration } from './animation.js'
 import { coefficients } from './environment.js'
 import type { Frame, TextureIndex, MapLighting } from '../bridge.js'
-export const colors = [
-  '#c2c2c2',
-  '#4b9bff',
-  '#fd4143',
-  '#dc82ff',
-  '#ffc832',
-  '#67d574',
-  '#35d6ce',
-  '#f98d53',
-  '#ff70b7',
-  '#3645de',
-  '#aa2038',
-  '#b5f035',
-  '#00845f',
-  '#a16932',
-  '#62eaff',
-  '#9835ce',
-  '#ed1697',
-]
+import { defaultColors as colors } from '@ra2remake/engine/apps/bridge.js'
+export { colors }
 
 export interface Pixels {
   readonly width: number
