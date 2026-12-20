@@ -46,6 +46,26 @@ export function mobilePose(g: PoseSource, s: Sprite, now: number) {
   const shot = g.firing.get(r.id)
   const elapsed = now - (shot?.tick ?? -1000)
   const d = direction(s.heading)
+  if (
+    g.rules.units[r.type]!.tags.some((tag) => tag === 'carrier-plane' || tag === 'strike-plane') &&
+    !b.exists(key + ':dir' + d)
+  ) {
+    const model = 'shot:' + r.type + ':dir' + d
+    if (b.exists(model)) return { key: model, frame: 0 }
+  }
+  if (meta.missile) {
+    const trace = b.trace(meta.missile.weapon)
+    if (trace?.projectile) {
+      const name = trace.projectile
+      if (trace.tilt)
+        return {
+          key: rocketPose(trace, s.heading, trace.tilt.final * (1 - 2 * meta.missile.progress)),
+          frame: 0,
+        }
+      if (b.size(name)) return { key: name, frame: Math.round((d * b.size(name)) / 32) % b.size(name) }
+      return { key: name + ':dir' + d, frame: 0 }
+    }
+  }
   const moving = !!meta.moving
   const task = r.own?.status?.mission
   const docked = task?.kind === 'gather' && task.returning && meta.working
@@ -67,7 +87,7 @@ export function mobilePose(g: PoseSource, s: Sprite, now: number) {
         : raising || (shot && elapsed < reload)
           ? ':empty'
           : ''
-    const id = (alt && b.exists(key + alt + ':0') ? key + alt : key) + ':dir' + d
+    const id = (alt && b.exists(key + alt + ':dir' + d) ? key + alt : key) + ':dir' + d
     return { key: id, frame: now * 0.9 }
   }
   const facing = Math.round((!moving && elapsed < 12 ? s.aim : s.heading) + 8) % 8

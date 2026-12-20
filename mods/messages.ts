@@ -1,5 +1,8 @@
+import { editorMessages } from './editor-messages.js'
+
 // Source keys are Simplified Chinese. Each row adds English and Traditional Chinese.
 export const messages: Record<string, readonly [en: string, traditional: string]> = {
+  ...editorMessages,
   官方地图库: ['Official maps', '官方地圖庫'],
 
   导入资源: ['Import assets', '匯入資源'],
@@ -1074,6 +1077,8 @@ export const messages: Record<string, readonly [en: string, traditional: string]
   采矿: ['Mine', '採礦'],
   回仓: ['Return', '回倉'],
   '  ·  矿 {0}/{1}': ['  ·  Ore {0}/{1}', '  ·  礦 {0}/{1}'],
+  '  ·  舰载机就绪 {0}/{1}': ['  ·  Fighters ready {0}/{1}', '  ·  艦載機就緒 {0}/{1}'],
+  '舰载机 {0} · 经验 {1}/{2}': ['Fighter {0} · XP {1}/{2}', '艦載機 {0} · 經驗 {1}/{2}'],
   '  ·  弹药 {0}': ['  ·  Ammo {0}', '  ·  彈藥 {0}'],
   '  ·  搭载 {0}': ['  ·  Aboard {0}', '  ·  搭載 {0}'],
   '  ·  电力 {0}': ['  ·  Power {0}', '  ·  電力 {0}'],

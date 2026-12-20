@@ -1,5 +1,5 @@
 import type { Point, Row } from '@ra2remake/engine/modules/tactics/api.js'
-import { building } from '@ra2remake/engine/modules/tactics/api.js'
+import { building, CELL, PARACHUTE_TICKS } from '@ra2remake/engine/modules/tactics/api.js'
 import type { Rules, Signal } from '@ra2remake/engine/modules/tactics/api.js'
 import type { ActorStyle } from '../bridge.js'
 
@@ -133,6 +133,15 @@ export function advanceIdleBuilding(
   return true
 }
 
+// Only superweapons publish a public recharge clock. Animation timing
+// must never change the simulation's availability or ready notification.
+export function readyAnimation(rules: Rules, r: Row) {
+  const charge = r.own?.status?.charge ?? r.combat?.recharge?.charge
+  const limit = rules.strategy?.products[r.type]?.charge
+  if (charge === undefined || !limit) return false
+  return charge >= limit || (!!r.combat?.recharge && limit - charge < 15 * rules.tickRate)
+}
+
 export function updateMotion(
   g: MotionSource,
   r: Row,
@@ -140,7 +149,6 @@ export function updateMotion(
   prior: Motion | undefined,
 ) {
   const m = r.combat!
-  const d = g.catalog[r.type]!
   const style = g.sprites.actor(r.type)
   const tick = g.time
   const priorMeta = before?.combat
@@ -241,7 +249,7 @@ export function updateMotion(
   const charge = r.own?.status?.charge ?? m.recharge?.charge
   const oldCharge = before.own?.status?.charge ?? priorMeta.recharge?.charge
   if (charge !== undefined && oldCharge !== undefined) {
-    if (charge === d.charge && oldCharge !== d.charge) prior.charge = tick
+    if (readyAnimation(g.rules, r) && !readyAnimation(g.rules, before)) prior.charge = tick
     if (charge < oldCharge) prior.launch = tick
   }
   if (
@@ -263,6 +271,10 @@ const lerp = (a: number, b: number, f: number) => a + (b - a) * f
 function position(land: Projection, row: Row, infantry: boolean) {
   const meta = row.combat!
   const p = land.iso(row)
+  if (meta.missile) {
+    p.x += 30 * (meta.missile.dx - meta.missile.dy)
+    p.y += 15 * (meta.missile.dx + meta.missile.dy)
+  }
   const next = meta.moving ?? meta.rest
   if (next) {
     const end = land.iso(next)
@@ -294,6 +306,7 @@ export function interpolate(
     r.x === prior.x &&
     r.y === prior.y &&
     r.under === prior.under &&
+    !r.combat?.missile &&
     !r.combat?.moving &&
     !r.combat?.rest &&
     !prior.combat.moving &&
@@ -344,7 +357,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
       ? floating * (40 + Math.sin((now + row.id) * 0.4) * 3)
       : 0
   const drop = meta.landing !== undefined && meta.landing > now
-  const age = drop ? Math.max(0, 60 + now - meta.landing!) : 0
+  const age = drop ? Math.max(0, PARACHUTE_TICKS + now - meta.landing!) : 0
   const pos = interpolate(
     land,
     row,
@@ -352,6 +365,24 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
     d.group === 'infantry' && (!flying || meta.parked),
     f,
   )
+  if (meta.missile) {
+    const t = lerp(
+      game.previous.get(row.id)?.combat?.missile?.progress ?? meta.missile.progress,
+      meta.missile.progress,
+      f,
+    )
+    const flight = game.rules.strategy?.weapons[meta.missile.weapon]?.flight
+    const peak = flight ? (flight.altitude * 36.74) / CELL : 130
+    return {
+      row,
+      pos,
+      air: true,
+      lift: 10 + 4 * peak * t * (1 - t),
+      building: false,
+      heading: meta.facing,
+      aim: meta.facing,
+    }
+  }
   if (meta.inbound) {
     const angle = ((meta.inbound.heading - 2) * Math.PI) / 4
     const dx = Math.round(Math.cos(angle)),
@@ -364,7 +395,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
     row,
     pos,
     air: lift > 0 || !!drop,
-    lift: drop ? 90 * (1 - age / 60) : lift,
+    lift: drop ? 90 * (1 - age / PARACHUTE_TICKS) : lift,
     building: building(d),
     ...(drop ? { drop: age * 0.3 } : {}),
     heading: motion ? rotate(motion.priorBody, motion.body, f) : meta.facing,
