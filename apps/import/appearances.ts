@@ -11,19 +11,23 @@ export function appearances(rules: Ini, art: Ini, labels: Map<string, string>) {
       if (!d || !d.strength || !id.match(/^[a-z][a-z0-9_.:-]*$/)) continue
       // TechLevel=-1 only hides an entry from production. Campaign actors,
       // spawned aircraft and missile types can still be referenced at runtime.
-      // UnloadingClass describes a different hull for the same actor. Treat
-      // the unused stock placeholders separately from genuine scenario actors.
-      if (['weedguy', 'xcomet', 'smon', 'utnk', 'schd', 'cmon', 'horv'].includes(id)) continue
+      // UnloadingClass hulls can also be placed directly in a mission.
       needed.set(id, table)
     }
   }
   for (const id of needed.keys()) {
     const d = rules.get(id)!,
-      image = lower(d.image || id),
+      // WEEDGUY is a disabled scenario infantry type with no stock art.
+      // Use the civilian technician as a visible marker in custom maps.
+      image = lower(
+        d.image || (id === 'weedguy' && !art.has(id) ? rules.get('ctech')?.image || 'civ3' : id),
+      ),
       graphics = art.get(image) ?? {}
     presentation[id] = {
       label: labels.get(lower(d.uiname)) || d.name || id.toUpperCase(),
-      image: lower(graphics.image || image),
+      // Mobile bodies are loaded using the type's ImageFile (0x1F8).
+      // ARTMD still points BFRT and CAML to older placeholder bodies.
+      image: needed.get(id) === 'buildingtypes' ? lower(graphics.image || image) : image,
       art: image,
       cameo: lower(graphics.cameo),
       theater: yes(graphics.newtheater),

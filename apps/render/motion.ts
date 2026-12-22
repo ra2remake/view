@@ -1,5 +1,5 @@
 import type { Point, Row } from '@ra2remake/engine/modules/tactics/api.js'
-import { building, CELL, PARACHUTE_TICKS } from '@ra2remake/engine/modules/tactics/api.js'
+import { building, CELL, descentTicks } from '@ra2remake/engine/modules/tactics/api.js'
 import type { Rules, Signal } from '@ra2remake/engine/modules/tactics/api.js'
 import type { ActorStyle } from '../bridge.js'
 
@@ -24,6 +24,26 @@ export interface Projection {
 
 // Retained strictly on the viewer side, and only while an actor remains visible.
 // Keep the last tick's headings even for vehicles shooting while travelling.
+export function postDamaged(rules: Rules, r: Pick<Row, 'hp' | 'maxHp'>) {
+  return r.hp * 100 <= r.maxHp * (rules.strategy?.conditionRed ?? 25)
+}
+
+export function damagedAt(rules: Rules, r: Pick<Row, 'hp' | 'maxHp'> & { type?: string }) {
+  if (r.type && rules.strategy?.timing && rules.units?.[r.type]?.tags.includes('garrison'))
+    return postDamaged(rules, r)
+  return r.hp * 100 <= r.maxHp * (rules.strategy?.conditionYellow ?? 50)
+}
+
+export function buildingSurface(rules: Rules, r: Row, has: (key: string) => boolean) {
+  const key = 'actor:' + r.type
+  const damaged = damagedAt(rules, r)
+  if (r.combat?.passengers && has(key + ':occupied')) {
+    if (damaged && has(key + ':occupied:damaged')) return key + ':occupied:damaged'
+    if (!damaged) return key + ':occupied'
+  }
+  return damaged && has(key + ':damaged') ? key + ':damaged' : key
+}
+
 export function isEngine(g: Pick<MotionSource, 'catalog' | 'rules'>, row: Row) {
   const group = g.catalog[row.type]!.group
   return (group === 'vehicle' || group === 'naval') && g.rules.units[row.type]!.movement !== 'air'
@@ -39,13 +59,19 @@ export interface Motion {
   lowered: number
   hit: number
   charge: number
+  chargePausedAt?: number
+  repairTicks?: number
   launch: number
   garrison: number
   activity: number
   active: boolean
+  serviced?: boolean
   stopped: number
   trigger: number
   phase: number
+  // Building layers may either keep running, pause or disappear on power loss.
+  layerStart: number
+  powerLost: boolean
   body: number
   desired: number
   priorBody: number
@@ -76,6 +102,7 @@ export function direction(angle: number) {
 function passive(m: NonNullable<Row['combat']>) {
   return (
     m.hull === undefined &&
+    m.turretFacing === undefined &&
     !m.moving &&
     !m.warming &&
     !m.working &&
@@ -173,13 +200,18 @@ export function updateMotion(
   const tracking = !!target || !!(fire && tick - fire.tick < 12)
   const aligned =
     m.hull !== undefined && !tracking && (!!m.moving || priorMeta?.hull !== m.hull || !!priorMeta?.moving)
-  const aim = aligned
-    ? body
-    : target
-      ? heading(r, target)
-      : fire && tick - fire.tick < 12
-        ? heading(fire.signal, { x: fire.signal.aimX, y: fire.signal.aimY })
-        : m.facing
+  // The simulation has already applied ROT and the previous turn's
+  // remaining delay. Only infer a direction when no turret is visible.
+  const aim =
+    m.turretFacing !== undefined
+      ? m.turretFacing / 32
+      : aligned
+        ? body
+        : target
+          ? heading(r, target)
+          : fire && tick - fire.tick < 12
+            ? heading(fire.signal, { x: fire.signal.aimX, y: fire.signal.aimY })
+            : m.facing
   if (!prior || !before || !priorMeta || before.type !== r.type) {
     return {
       moving: tick,
@@ -191,6 +223,9 @@ export function updateMotion(
       lowered: -1000,
       hit: -1000,
       charge: -1000,
+      ...((m.disabled || m.recharge?.paused) && readyAnimation(g.rules, r)
+        ? { chargePausedAt: tick }
+        : {}),
       launch: -1000,
       garrison: -1000,
       activity: -1000,
@@ -198,6 +233,8 @@ export function updateMotion(
       stopped: tick,
       trigger: m.warming ? tick : -1000,
       phase: 0,
+      layerStart: tick,
+      powerLost: false,
       body,
       desired: body,
       priorBody: body,
@@ -215,12 +252,13 @@ export function updateMotion(
         ? aim
         : turn(prior.body, body, rate)
   prior.priorAim = prior.aim
-  prior.aim = aligned || fire?.tick === tick ? aim : turn(prior.aim, aim, rate)
+  prior.aim =
+    m.turretFacing !== undefined || aligned || fire?.tick === tick ? aim : turn(prior.aim, aim, rate)
   if (m.deployed !== priorMeta.deployed) prior.stance = tick
   if (m.attached !== priorMeta.attached) prior.attached = tick
   if (m.lifted !== priorMeta.lifted) {
     if (m.lifted) prior.raised = tick
-    else prior.lowered = tick
+    else if (priorMeta.altitude === undefined) prior.lowered = tick
   }
   if (m.parked !== priorMeta.parked) prior.landed = tick
   // A completed step clears motor.next for one tick. This is still the
@@ -229,7 +267,16 @@ export function updateMotion(
   // A chassis pivot between two path segments is part of the same run.
   // Being towed, however, never starts the victim's own engine.
   const turning = m.hull !== undefined && m.hull !== priorMeta.hull
-  const rolling = !m.lifted && !m.disabled && (!!m.moving || stepped || (!!prior.rolling && turning))
+  // The last stride into a building keeps the outside cell reserved.
+  // Follow the visible displacement even when the order is private.
+  const walking =
+    m.offset &&
+    priorMeta.offset &&
+    (priorMeta.offset.x !== m.offset.x || priorMeta.offset.y !== m.offset.y) &&
+    g.catalog[r.type]?.group === 'infantry' &&
+    g.rules.units[r.type]!.movement !== 'air'
+  const rolling =
+    !m.lifted && !m.disabled && (!!m.moving || stepped || !!walking || (!!prior.rolling && turning))
   if (rolling && !prior.rolling) {
     prior.moving = tick
     prior.engineStart = tick
@@ -241,15 +288,36 @@ export function updateMotion(
   if (!m.warming && !priorMeta.warming && fire?.tick !== tick && (!fire || fire.tick < prior.trigger))
     prior.trigger = -1000
   if (priorMeta.warming && !m.warming && fire?.tick !== tick) prior.trigger = -1000
-  if (!m.disabled) prior.phase++
+  if (!m.repairing) delete prior.repairTicks
+  else if (!r.own?.status?.awaitingFunds) prior.repairTicks = (prior.repairTicks ?? 0) + 1
+  if (m.disabled !== priorMeta.disabled) prior.powerLost = !!m.disabled
+  if (
+    (priorMeta.construction && !m.construction) ||
+    (style?.delayedFire && priorMeta.warming && !m.warming) ||
+    (building(g.catalog[r.type]!) && damagedAt(g.rules, r) !== damagedAt(g.rules, before))
+  ) {
+    prior.phase = 0
+    prior.layerStart = tick
+  } else if (!m.disabled) prior.phase++
   if (m.working !== priorMeta.working) {
+    if (g.catalog[r.type]?.producers.includes('naval'))
+      prior.serviced = !m.working && tick - prior.activity >= (g.catalog[r.type]?.gateTime ?? 0)
     prior.activity = tick
     prior.active = m.working
   }
   const charge = r.own?.status?.charge ?? m.recharge?.charge
   const oldCharge = before.own?.status?.charge ?? priorMeta.recharge?.charge
   if (charge !== undefined && oldCharge !== undefined) {
-    if (readyAnimation(g.rules, r) && !readyAnimation(g.rules, before)) prior.charge = tick
+    // A blackout freezes the raised structure, including a partially
+    // opened one. The public clock also covers a visible enemy launcher.
+    if (readyAnimation(g.rules, r)) {
+      if (!readyAnimation(g.rules, before)) prior.charge = tick
+      if (m.disabled || m.recharge?.paused) prior.chargePausedAt ??= tick
+      else if (prior.chargePausedAt !== undefined) {
+        prior.charge += tick - prior.chargePausedAt
+        delete prior.chargePausedAt
+      }
+    } else delete prior.chargePausedAt
     if (charge < oldCharge) prior.launch = tick
   }
   if (
@@ -268,7 +336,7 @@ export function subcell(pos: Point, slot: number) {
   return { x: pos.x + (slot === 2 ? 12 : slot === 3 ? -12 : 0), y: pos.y + (slot === 4 ? 7 : -2) }
 }
 const lerp = (a: number, b: number, f: number) => a + (b - a) * f
-function position(land: Projection, row: Row, infantry: boolean) {
+function position(land: Projection, row: Row, infantry: boolean, jet: boolean) {
   const meta = row.combat!
   const p = land.iso(row)
   if (meta.missile) {
@@ -276,6 +344,30 @@ function position(land: Projection, row: Row, infantry: boolean) {
     p.y += 15 * (meta.missile.dx + meta.missile.dy)
   }
   const next = meta.moving ?? meta.rest
+  if (meta.offset) {
+    const { x, y } = meta.offset
+    p.x += (30 * (x - y)) / 256
+    p.y += (15 * (x + y)) / 256
+    if (jet && !next && (x || y)) {
+      // Interpolate the ground plane at the aircraft's sub-cell location.
+      // Otherwise crossing a cliff raises the whole jet in a single tick.
+      const sx = Math.sign(x),
+        sy = Math.sign(y)
+      const a = Math.min(1, Math.abs(x) / 256),
+        b = Math.min(1, Math.abs(y) / 256)
+      const rise = (dx: number, dy: number) =>
+        land.iso({ x: row.x + dx, y: row.y + dy }).y - 15 * (dx + dy)
+      p.y =
+        lerp(lerp(rise(0, 0), rise(sx, 0), a), lerp(rise(0, sy), rise(sx, sy), a), b) +
+        (15 * (x + y)) / 256
+    }
+    if (next) {
+      const end = land.iso(next)
+      const rise = end.y - land.iso(row).y - 15 * (next.x - row.x + next.y - row.y)
+      p.y += (rise * meta.travel) / 1000
+    }
+    return p
+  }
   if (next) {
     const end = land.iso(next)
     p.x = lerp(p.x, end.x, meta.travel / 1000)
@@ -289,8 +381,9 @@ export function interpolate(
   prior: Row | undefined,
   infantry: boolean,
   f: number,
+  jet = false,
 ) {
-  const p = position(land, r, infantry)
+  const p = position(land, r, infantry, jet)
   if (
     f >= 1 ||
     !prior?.combat ||
@@ -307,6 +400,8 @@ export function interpolate(
     r.y === prior.y &&
     r.under === prior.under &&
     !r.combat?.missile &&
+    !r.combat?.offset &&
+    !prior.combat.offset &&
     !r.combat?.moving &&
     !r.combat?.rest &&
     !prior.combat.moving &&
@@ -314,7 +409,7 @@ export function interpolate(
     (!infantry || r.combat?.subcell === prior.combat.subcell)
   )
     return p
-  const old = position(land, prior, infantry)
+  const old = position(land, prior, infantry, jet)
   p.x = lerp(old.x, p.x, f)
   p.y = lerp(old.y, p.y, f)
   return p
@@ -335,12 +430,32 @@ export interface Sprite {
   pose?: { key: string; frame: number } | undefined
 }
 
+// TacticalClass (0x6D2140) uses real altitude in leptons, with a
+// one-pixel correction from level seven. Leave fractional pixels until
+// the last draw so interpolation remains smooth at low game speeds.
+export function heightPixels(height: number) {
+  return height * 0.14350360082660085 + Math.max(0, Math.min(1, (height - 676) / 104))
+}
+
 export function sprite(game: MotionFrame, land: Projection, row: Row, f: number, now: number): Sprite {
   const meta = row.combat!,
     d = game.catalog[row.type]!
   const motion = game.motion.get(row.id),
     style = game.sprites.actor(row.type)
   const flying = game.rules.units[row.type]!.movement === 'air'
+  const prior = game.previous.get(row.id)
+  const z =
+    meta.altitude ??
+    (meta.parked && (d.jumpjet || d.fixedWing) ? 0 : undefined) ??
+    (flying && d.fixedWing && !meta.parked && !meta.takeoff && game.rules.strategy?.timing
+      ? (d.flightLevel ?? game.rules.strategy.timing.flightLevel)
+      : undefined)
+  const dropping = !flying && !meta.lifted && prior?.combat?.lifted && prior.combat.altitude !== undefined
+  const height = dropping
+    ? lerp(prior.combat!.altitude!, 0, f)
+    : z === undefined
+      ? undefined
+      : lerp(prior?.combat?.altitude ?? (prior?.combat?.parked || meta.lifted ? 0 : z), z, f)
   const altitude = meta.takeoff
     ? Math.min(
         1,
@@ -350,20 +465,29 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
   const floating = meta.lifted
     ? Math.min(1, Math.max(0, (now - (motion?.raised ?? -1000)) / 8))
     : Math.max(0, 1 - (now - (motion?.lowered ?? -1000)) / 6)
-  const lift = flying
-    ? (meta.parked && !meta.takeoff ? 1 - altitude : altitude) *
-      ((style?.lift ?? 55) + (style?.steady ? 0 : 2 * Math.sin((now + row.id) * 0.18)))
-    : floating
-      ? floating * (40 + Math.sin((now + row.id) * 0.4) * 3)
-      : 0
+  const lift =
+    height !== undefined && (flying || meta.lifted || dropping)
+      ? heightPixels(height)
+      : flying
+        ? (meta.parked && !meta.takeoff && meta.altitude === undefined ? 1 - altitude : altitude) *
+          ((style?.lift ?? 55) + (style?.steady ? 0 : 2 * Math.sin((now + row.id) * 0.18)))
+        : floating
+          ? floating * (40 + Math.sin((now + row.id) * 0.4) * 3)
+          : 0
+  const hover =
+    meta.hover === undefined || floating
+      ? 0
+      : heightPixels(lerp(prior?.combat?.hover ?? meta.hover, meta.hover, f))
   const drop = meta.landing !== undefined && meta.landing > now
-  const age = drop ? Math.max(0, PARACHUTE_TICKS + now - meta.landing!) : 0
+  const duration = drop ? descentTicks(game.rules.strategy?.timing) : 0
+  const age = drop ? Math.max(0, duration + now - meta.landing!) : 0
   const pos = interpolate(
     land,
     row,
     game.previous.get(row.id),
     d.group === 'infantry' && (!flying || meta.parked),
     f,
+    !!d.fixedWing,
   )
   if (meta.missile) {
     const t = lerp(
@@ -373,14 +497,20 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
     )
     const flight = game.rules.strategy?.weapons[meta.missile.weapon]?.flight
     const peak = flight ? (flight.altitude * 36.74) / CELL : 130
+    const prior = game.previous.get(row.id)?.combat?.missile
+    const height = meta.missile.lift
+    const heading = meta.missile.heading ?? meta.facing
     return {
       row,
       pos,
       air: true,
-      lift: 10 + 4 * peak * t * (1 - t),
+      lift:
+        height === undefined
+          ? 10 + 4 * peak * t * (1 - t)
+          : heightPixels(lerp(prior?.lift ?? height, height, f)),
       building: false,
-      heading: meta.facing,
-      aim: meta.facing,
+      heading,
+      aim: heading,
     }
   }
   if (meta.inbound) {
@@ -395,9 +525,9 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
     row,
     pos,
     air: lift > 0 || !!drop,
-    lift: drop ? 90 * (1 - age / PARACHUTE_TICKS) : lift,
+    lift: drop ? (height === undefined ? 90 * (1 - age / duration) : heightPixels(height)) : lift + hover,
     building: building(d),
-    ...(drop ? { drop: age * 0.3 } : {}),
+    ...(drop ? { drop: age } : {}),
     heading: motion ? rotate(motion.priorBody, motion.body, f) : meta.facing,
     aim: motion ? rotate(motion.priorAim, motion.aim, f) : meta.facing,
   }

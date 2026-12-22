@@ -24,6 +24,8 @@ export const onlineMessages = {
   已确认: ['Confirmed', '已確認'],
   '请核对规则 · 已确认 {0}/{1}': ['Review rules · {0}/{1} confirmed', '請核對規則 · 已確認 {0}/{1}'],
   '已准备 {0}/{1}': ['Ready {0}/{1}', '已準備 {0}/{1}'],
+  '至少需要 {0} 个参战席位': ['At least {0} armies required', '至少需要 {0} 個參戰席位'],
+  地图已锁定此席位设置: ['This setting is locked by the map', '地圖已鎖定此席位設定'],
   至少需要两个参战席位: ['At least two armies required', '至少需要兩個參戰席位'],
   '观战席 {0}/{1}': ['Spectators {0}/{1}', '觀戰席 {0}/{1}'],
   关闭席位: ['Closed', '關閉席位'],

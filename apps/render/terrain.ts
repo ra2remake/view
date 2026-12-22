@@ -12,6 +12,11 @@ type Board = Pick<ReadRules['map'], 'width' | 'height' | 'levels'> & {
   match?: Pick<NonNullable<ReadRules['map']['match']>, 'obstacles' | 'underDeck'>
 }
 
+export function restoredBridge(name: string) {
+  if (!/^lobrd[gb](08|09|17|18|27|28)$/.test(name)) return
+  return name.slice(0, 6) + (['17', '18', '28'].includes(name.slice(6)) ? '10' : '01')
+}
+
 export function mapBounds({ width, bounds }: Pick<Landscape, 'width' | 'bounds'>) {
   const [left = 0, top = 0, columns = 1, rows = 1] = bounds
   return {
@@ -58,10 +63,14 @@ export class Terrain {
     this.highest = max
     for (const sprite of decorations) {
       const { x, y } = sprite
+      const pos = project(x, y, original[y * width + x] ?? 0)
+      // A raised span is four levels above the TMP. In bridge.tem the
+      // two orientations centre their road at -45 and -30 respectively.
+      if (/^bridgeb?[12]$/.test(sprite.name)) pos.y -= sprite.name.endsWith('1') ? 15 : 30
       this.decor.push({
         sprite,
-        pos: project(x, y, original[y * width + x] ?? 0),
-        flat: /^(bridge|lobrdg|tracks|veins|o?rock)/.test(sprite.name),
+        pos,
+        flat: /^(bridge|lobrd[gb]|tracks|veins|o?rock)/.test(sprite.name),
       })
     }
   }
@@ -77,7 +86,13 @@ export class Terrain {
   decoration(sprite: Decor, broken: ReadonlySet<number>) {
     const { width, match } = this.board,
       k = sprite.y * width + sprite.x
-    if (broken.has(k)) return
+    const restored = restoredBridge(sprite.name)
+    if (restored) {
+      const step = restored.endsWith('01') ? 1 : width
+      if (!broken.has(k) && !broken.has(k - step) && !broken.has(k + step))
+        return 'decor:' + restored + ':' + sprite.frame
+      if (broken.has(k) && !/2[78]$/.test(sprite.name)) return
+    } else if (broken.has(k)) return
     const frame =
       match?.obstacles[k] === sprite.name
         ? wallMask(sprite, (p) => {
@@ -97,5 +112,5 @@ export function wallMask(p: Point, neighbor: (at: Point) => boolean) {
   return mask
 }
 export function oreKey(field: Point & { kind: string; amount: number }) {
-  return field.kind + ':' + ((field.x * 13 + field.y * 17) % 6) + ':' + Math.min(11, field.amount - 1)
+  return field.kind + ':' + ((field.x * 13 + field.y * 17) % 6) + ':' + Math.min(11, field.amount)
 }

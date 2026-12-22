@@ -1,4 +1,5 @@
 import { animationFrame, duration } from './animation.js'
+import { laserColor } from './laser.js'
 import { coefficients } from './environment.js'
 import type { Frame, TextureIndex, MapLighting } from '../bridge.js'
 import { defaultColors as colors } from '@ra2remake/engine/apps/bridge.js'
@@ -19,13 +20,22 @@ export interface SpriteBackend<Target, Surface> {
   release?(surface: Surface): void
 }
 
-const tints = { iron: 0x08090c, force: 0x76d9ff, erasing: 0x91f4ff, berserk: 0xfa503a }
+const tints = { iron: 0x414751, force: 0x76d9ff, erasing: 0x91f4ff, berserk: 0xfa503a }
+
+type Tint = keyof typeof tints | { colorAdd: number; light: number }
+
+function sameTint(a: Tint | undefined, b: Tint | undefined) {
+  return (
+    a === b ||
+    (typeof a === 'object' && typeof b === 'object' && a.colorAdd === b.colorAdd && a.light === b.light)
+  )
+}
 
 interface Resident<S> {
   id: string
   owner: number | undefined
   elevation: number
-  tint: keyof typeof tints | undefined
+  tint: Tint | undefined
   image: S
   area: number
   newer?: Resident<S> | undefined
@@ -100,6 +110,23 @@ export class SpriteBank<Target, Surface> {
   actor(unit: string) {
     return this.index.actors?.[unit]
   }
+  private frameActor(key: string) {
+    // Placed objects may have a namespaced ID. The full ID precedes
+    // the pose suffix (e.g. actor:placed:17:damaged#0).
+    const name = key.slice(6).split('#', 1)[0]!
+    let end = name.length
+    do {
+      const actor = this.actor(name.slice(0, end))
+      if (actor) return actor
+      end = name.lastIndexOf(':', end - 1)
+    } while (end > 0)
+    return undefined
+  }
+  laserColor(owner: number) {
+    const color = this.teams[owner]
+    const rgb = color ? this.index.remaps?.[color.toLowerCase()]?.[0] : undefined
+    return rgb === undefined ? color : laserColor(rgb)
+  }
   get sounds() {
     return this.index.sounds
   }
@@ -122,8 +149,8 @@ export class SpriteBank<Target, Surface> {
   size(key: string) {
     return this.index.sequences[key]?.length ?? 0
   }
-  private tint: keyof typeof tints | undefined
-  tintActor(effect: keyof typeof tints, draw: () => void) {
+  private tint: Tint | undefined
+  tintActor(effect: Tint, draw: () => void) {
     const old = this.tint
     this.tint = effect
     try {
@@ -143,7 +170,7 @@ export class SpriteBank<Target, Surface> {
         if (
           (entry.owner === undefined || entry.owner === owner) &&
           entry.elevation === elevation &&
-          entry.tint === this.tint
+          sameTint(entry.tint, this.tint)
         ) {
           this.touch(entry)
           return entry.image
@@ -176,6 +203,7 @@ export class SpriteBank<Target, Surface> {
   private decode(key: string, item: Frame, owner: number, elevation: number) {
     const [w, h, , , offset, pal, lit, alpha = 255, packed = 0] = item
     const tint = this.tint && key.startsWith('actor:') && pal !== 'shadow' ? this.tint : ''
+    const flash = typeof tint === 'object' ? tint : undefined
     // Palette 16..31 is a red placeholder in the original unit palette.
     // A neutral actor is still a team-coloured sprite. Non-actor artwork
     // using the same palette (terrain, effects, icons) keeps its own reds.
@@ -183,18 +211,26 @@ export class SpriteBank<Target, Surface> {
     // A single atlas also contains interface art and emissive effects.
     // Apply the map's light only to world artwork when the cache entry is created.
     const world =
-      this.lighting && !tint && /^(?:actor|tile|attachment|decor|ore|gem|crate|mirage)(?:$|:)/.test(key)
+      this.lighting &&
+      (!tint || flash) &&
+      /^(?:actor|tile|attachment|decor|ore|gem|crate|mirage)(?:$|:)/.test(key)
     const level = world && this.lighting?.level && key.startsWith('tile:') ? elevation : 1
 
     const image = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4) }
     const palette = this.index.colors[pal]!
-    const [red, green, blue] = coefficients(world ? this.lighting : undefined, level)
-    const embedded =
-      pal === 'unit' && key.startsWith('actor:') && this.actor(key.split(':')[1]!)?.embeddedShadow
+    const actor = pal === 'unit' && key.startsWith('actor:') ? this.frameActor(key) : undefined
+    const [red, green, blue] = coefficients(
+      world ? this.lighting : undefined,
+      level,
+      tint && !flash ? 0 : actor?.extraLight,
+    )
+    const embedded = actor?.embeddedShadow
     const team = Number.parseInt(
       (owner === -1 ? '#ffffff' : owner === -2 ? '#242429' : (this.teams[owner] ?? colors[0]!)).slice(1),
       16,
     )
+    const ramp =
+      remap && owner >= 0 ? this.index.remaps?.[this.teams[owner]?.toLowerCase() ?? ''] : undefined
     let teamColor = false
     let cursor = offset
     for (let i = 0; i < w * h; i++) {
@@ -216,7 +252,7 @@ export class SpriteBank<Target, Surface> {
         continue
       }
       if (pal === 'shadow' || (embedded && index === 12)) {
-        image.data[j + 3] = 92
+        image.data[j + 3] = 128
         continue
       }
       let value = palette[index]!,
@@ -226,11 +262,13 @@ export class SpriteBank<Target, Surface> {
         // later in a team colour. Inspect the palette indices themselves.
         teamColor = true
         if (remap) {
-          value = team
-          brightness *= 1.19 - (index - 16) * 0.062
+          const shade = ramp?.[index - 16]
+          value = shade ?? team
+          if (shade === undefined) brightness *= 1.19 - (index - 16) * 0.062
         }
       }
-      if (tint) {
+      if (flash) brightness *= 1 + flash.light / 16
+      else if (tint && typeof tint === 'string') {
         const intensity = ((value >> 16) + ((value >> 8) & 255) * 2 + (value & 255)) / 4
         value = tints[tint]
         brightness *= 0.15 + intensity / 165
@@ -238,6 +276,13 @@ export class SpriteBank<Target, Surface> {
       image.data[j] = (value >> 16) * brightness * red
       image.data[j + 1] = ((value >> 8) & 255) * brightness * green
       image.data[j + 2] = (value & 255) * brightness * blue
+      // Match [ColorAdd]'s OR operation on the lit channels, without
+      // recolouring shadow pixels or modifying the underlying palette.
+      if (flash) {
+        image.data[j] = image.data[j]! | (flash.colorAdd >>> 16)
+        image.data[j + 1] = image.data[j + 1]! | ((flash.colorAdd >>> 8) & 255)
+        image.data[j + 2] = image.data[j + 2]! | (flash.colorAdd & 255)
+      }
       image.data[j + 3] = alpha
     }
 
@@ -266,7 +311,7 @@ export class SpriteBank<Target, Surface> {
           item[5] === 'unit' &&
           index === 12 &&
           id.startsWith('actor:') &&
-          this.actor(id.split(':')[1]!)?.embeddedShadow
+          this.frameActor(id)?.embeddedShadow
         )
       )
     }

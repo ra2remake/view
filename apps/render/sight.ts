@@ -127,6 +127,7 @@ export class SeatMemory {
     this.explored.clear()
     this.structures.clear()
     this.broken.clear()
+    for (const k of this.rules.map.match?.brokenBridges ?? []) this.broken.add(k)
     this.ore.clear()
     const { map, strategy } = this.rules
     for (const f of map.match!.fields) this.ore.set(f.y * map.width + f.x, { ...f })
@@ -208,7 +209,7 @@ export class SeatMemory {
     for (const entry of list(raw.groups)) {
       const [key, ids] = list(entry)
       check(
-        typeof key === 'string' && key.startsWith(this.player + ':') && key.length === 3,
+        typeof key === 'string' && key.startsWith(this.player + ':') && /^\d{1,2}:\d$/.test(key),
         'INVALID_GROUP',
       )
       this.groups.set(

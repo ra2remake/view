@@ -2,9 +2,13 @@ import type { MapLighting } from '../bridge.js'
 
 type RGB = readonly [number, number, number]
 const white: RGB = [1, 1, 1]
-export function coefficients(light?: MapLighting, z = 1): RGB {
-  if (!light) return white
-  const intensity = Math.max(0.12, light.ambient + light.ground + light.level * (z - 1))
+export function coefficients(light?: MapLighting, z = 1, extra = 0): RGB {
+  if (!light) {
+    if (!extra) return white
+    const value = Math.max(0.12, Math.min(1.8, 1 + extra))
+    return [value, value, value]
+  }
+  const intensity = Math.max(0.12, light.ambient + light.ground + light.level * (z - 1) + extra)
   const gain = (channel: number) => Math.max(0.08, Math.min(1.8, channel * intensity))
   return [gain(light.red), gain(light.green), gain(light.blue)]
 }

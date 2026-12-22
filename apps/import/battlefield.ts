@@ -1,3 +1,5 @@
+import { validateLobby, type LobbyRules } from '@ra2remake/engine/apps/lobby.js'
+import { identifier, type Fields } from '@ra2remake/engine/packages/contracts/data.js'
 import { readLighting } from './lighting.js'
 import { readMapRules } from './map-rules.js'
 import { armorRatios, int, pct, lower } from './weapons.js'
@@ -8,6 +10,60 @@ import { check, integer } from '@ra2remake/engine/packages/contracts/data.js'
 import type { Point } from '@ra2remake/engine/modules/tactics/model.js'
 import type { Ini } from './ww.js'
 import { unpackSection } from './formats.js'
+
+// Optional, namespaced extension. Stock [Basic] MaxPlayer is a spawn
+// count and does not force a full room.
+export function mapLobby(d: Ini, starts: number) {
+  const settings = d.get('rtslobby')
+  const lobby: LobbyRules = {}
+  const controllers: Fields = {}
+  const flag = (v: string) => {
+    check(/^(yes|true|no|false|0|1)$/i.test(v), 'INVALID_BOT_FLAG')
+    return /^(yes|true|1)$/i.test(v)
+  }
+  if (settings) {
+    if (settings.players !== undefined) lobby.minPlayers = lobby.maxPlayers = Number(settings.players)
+    if (settings.minplayers !== undefined) lobby.minPlayers = Number(settings.minplayers)
+    if (settings.maxplayers !== undefined) lobby.maxPlayers = Number(settings.maxplayers)
+    if (settings.disablebots !== undefined) lobby.disableBots = flag(settings.disablebots)
+  }
+  for (const [section, row] of d) {
+    const seat = /^rtsseat(\d+)$/.exec(section)
+    if (seat) {
+      const n = integer(Number(seat[1]), 'seat', 1, starts)
+      const seats = (lobby.seats ??= [])
+      while (seats.length < n) seats.push({})
+      const rule = seats[n - 1]!
+      if (row.country) rule.country = row.country.toLowerCase()
+      for (const key of ['team', 'position', 'color'] as const)
+        if (row[key] !== undefined) rule[key] = Number(row[key])
+    }
+    if (section.startsWith('rtsbot:')) {
+      const id = identifier(section.slice(7))
+      const mode = (row.mode ?? 'attack').toLowerCase()
+      check(
+        !['manual', 'human', 'open', 'closed', 'bot'].includes(id) &&
+          ['attack', 'hold', 'defend', 'scout'].includes(mode),
+        'INVALID_CONTROLLER',
+      )
+      const label = row.label || id
+      check(label.length <= 80, 'INVALID_BOT_LABEL')
+      controllers[id] = {
+        label,
+        mode,
+        cadence: integer(Number(row.cadence ?? 30), 'cadence', 5, 1800),
+        produce: flag(row.produce ?? 'yes'),
+      }
+    }
+  }
+  if (Object.keys(lobby).length) validateLobby(lobby, starts)
+  return {
+    ...(Object.keys(lobby).length ? { lobby } : {}),
+    ...(Object.keys(controllers).length
+      ? { extension: { id: 'editor:map', version: '1.0.0', definitions: { controllers } } }
+      : {}),
+  }
+}
 
 export const theaters: Record<string, [string, string, string]> = {
   temperate: ['tem', 'temperatmd.ini', 't'],
@@ -70,12 +126,25 @@ import type { Battlefield } from '@ra2remake/engine/apps/field.js'
 export type { Battlefield } from '@ra2remake/engine/apps/field.js'
 const validType = (s: string) =>
   /^[a-z][a-z0-9_.:-]{0,95}$/.test(s) && !['constructor', 'prototype'].includes(s)
+// Preserve placed custom units even when the original name is not a MOD id.
+function mapType(type: string) {
+  if (validType(type)) return { type }
+  if (!/^[a-z0-9_ .:()\-]{1,89}$/.test(type) || type === 'constructor' || type === 'prototype') return
+  return { type: 'native:' + type.replace(/[ ()]+/g, '_').replace(/_+$/, ''), nativeType: type }
+}
 const validName = /^[a-z0-9_-]{1,40}$/
 const alt = '0123456789abcdefghijklmnopqrstuv'
 function coords(s: string | undefined, round = false) {
   const values = s?.split(',').map((x) => (round ? Math.trunc(Number(x)) : Number(x)))
   check(values?.length === 4 && values.every(Number.isSafeInteger), 'BAD_MAP_RECT')
   return values as [number, number, number, number]
+}
+// Structures and mobile units use the same owner syntax. Named houses
+// stay unassigned unless the map explicitly binds a starting position.
+function mapOwner(house: string | undefined) {
+  const name = house?.trim().toLowerCase() || 'neutral'
+  const slot = /^<player @ ([a-p])>$/.exec(name)
+  return slot ? { slot: slot[1]!.charCodeAt(0) - 97 } : { neutral: name }
 }
 export function mapHeader(d: Ini) {
   const map = d.get('map')
@@ -85,6 +154,10 @@ export function mapHeader(d: Ini) {
   integer(height, 'height', 4, 400)
   check(width + height < 512, 'MAP_TOO_LARGE')
   const bounds = coords(map.localsize || map.size, true)
+  // A few user maps carry a mistyped LocalSize larger than even the
+  // maximum grid. Keep the visible part and bound preview allocation.
+  if (bounds[2] > 512) bounds[2] = width - Math.max(0, bounds[0])
+  if (bounds[3] > 512) bounds[3] = height - Math.max(0, bounds[1])
   check(bounds[2] > 0 && bounds[3] > 0, 'BAD_MAP_RECT')
   const theater = map.theater?.trim().toLowerCase()
   check(theater && Object.hasOwn(theaters, theater), 'UNKNOWN_THEATER ' + theater)
@@ -227,6 +300,7 @@ export function battlefield(
     underDeck[k] ??= String.fromCharCode(ground[k]!) + alt[z[k]!]!
     ground[k] = 106
   }
+  const brokenBridges: number[] = []
   const raised = new Map<number, number>()
   for (const { k, overlay } of bridges) {
     // A high bridge overlay occupies a three-cell section, four levels
@@ -237,7 +311,12 @@ export function battlefield(
       for (const j of [k - stride, k, k + stride]) {
         if (ground[j] !== undefined && ground[j] !== 120) raised.set(j, Math.min(31, z[k]! + 4))
       }
-    } else deck(k)
+    } else {
+      deck(k)
+      // LOBRDG27/28 and LOBRDB27/28 are missing road sections, not
+      // intact low bridges. Keep the deck geometry for the repair huts.
+      if ([100, 101, 231, 232].includes(overlay)) brokenBridges.push(k)
+    }
   }
   for (const [k, height] of raised) {
     deck(k)
@@ -271,12 +350,11 @@ export function battlefield(
   }
   for (const [sourceId, raw] of Object.entries(d.get('structures') ?? {})) {
     const [house, unit, health, sx, sy, , tag] = raw.split(',')
-    const type = unit?.trim().toLowerCase(),
+    const object = mapType(unit?.trim().toLowerCase() ?? ''),
       x = Number(sx),
       y = Number(sy)
     if (
-      !type ||
-      !validType(type) ||
+      !object ||
       !Number.isInteger(x) ||
       !Number.isInteger(y) ||
       x < 1 ||
@@ -285,15 +363,12 @@ export function battlefield(
       y >= cells
     )
       continue
-    const slot = /^<player @ ([a-p])>$/i.exec(house?.trim() ?? '')
     structures.push({
       sourceId,
-      ...(slot
-        ? { slot: slot[1]!.toLowerCase().charCodeAt(0) - 97 }
-        : { neutral: house?.trim().toLowerCase() || 'neutral' }),
+      ...mapOwner(house),
       x,
       y,
-      type,
+      ...object,
       ...(tag ? { tag: tag.toLowerCase().trim() } : {}),
       hp: Math.max(1, Math.min(256, Math.trunc(Number(health)) || 256)),
     })
@@ -301,14 +376,19 @@ export function battlefield(
   const civilians: MapObject[] = []
   for (const table of ['units', 'infantry', 'aircraft'])
     for (const row of Object.values(d.get(table) ?? {})) {
-      const [house, unit, hp, sx, sy] = row.split(',')
-      if (!house || !/^(neutral|special|civilian)$/i.test(house.trim())) continue
+      const columns = row.split(',')
+      const [house, unit, hp, sx, sy] = columns
+      const infantry = table === 'infantry'
+      const subcell = infantry ? Number(columns[5]) : undefined
+      const direction = Number(columns[infantry ? 7 : 5])
+      const veterancy = Number(columns[infantry ? 9 : 8])
+      const mission = columns[6]?.trim().toLowerCase()
+      const tag = columns[infantry ? 8 : 7]?.trim().toLowerCase()
       const x = Number(sx),
         y = Number(sy),
-        type = unit?.trim().toLowerCase()
+        object = mapType(unit?.trim().toLowerCase() ?? '')
       if (
-        !type ||
-        !validType(type) ||
+        !object ||
         !Number.isInteger(x) ||
         !Number.isInteger(y) ||
         x <= 0 ||
@@ -318,10 +398,23 @@ export function battlefield(
       )
         continue
       civilians.push({
-        neutral: house.trim().toLowerCase(),
+        ...mapOwner(house),
+        ...(tag && tag !== 'none' && tag !== '<none>' ? { tag } : {}),
+        ...(mission === 'guard'
+          ? { mission: 'Guard' as const }
+          : mission === 'area guard'
+            ? { mission: 'Area Guard' as const }
+            : mission === 'sleep'
+              ? { mission: 'Sleep' as const }
+              : mission === 'move'
+                ? { mission: 'Move' as const }
+                : {}),
+        ...(subcell && [2, 3, 4].includes(subcell) ? { subcell } : {}),
+        ...(Number.isInteger(direction) && direction >= 0 && direction <= 255 ? { direction } : {}),
+        ...(Number.isSafeInteger(veterancy) && veterancy > 0 ? { veterancy } : {}),
         x,
         y,
-        type,
+        ...object,
         hp: Math.max(1, Math.min(256, Math.trunc(Number(hp)) || 256)),
       })
     }
@@ -380,8 +473,10 @@ export function battlefield(
   return {
     tiles,
     underDeck,
+    ...(brokenBridges.length ? { brokenBridges } : {}),
     levels,
     starts,
+    ...mapLobby(d, starts.length),
     fields,
     mines,
     obstacles,

@@ -17,10 +17,16 @@ import { defaultPlan, type Catalog } from '@ra2remake/engine/apps/mods.js'
 import type { Pack } from '@ra2remake/engine/packages/content/index.js'
 import type { Entry } from './bridge.js'
 
+function sharedUserMap(entry: Entry) {
+  return (
+    entry.sourcePack === 'user' && entry.userMap === true && /^[a-f0-9]{64}$/.test(entry.checksum ?? '')
+  )
+}
 export function networkMap(entry: Entry, enabled: readonly string[]) {
   return (
-    entry.sourcePack !== 'user' &&
-    [entry.sourcePack, ...(entry.additionalProviders ?? [])].some((id) => id && enabled.includes(id))
+    sharedUserMap(entry) ||
+    (entry.sourcePack !== 'user' &&
+      [entry.sourcePack, ...(entry.additionalProviders ?? [])].some((id) => id && enabled.includes(id)))
   )
 }
 
@@ -42,7 +48,8 @@ export class OnlineLobby {
     private readonly changed: (m: LobbyMessage) => void,
   ) {
     for (const entry of entries)
-      if (entry.sourcePack && entry.sourcePack !== 'user') this.maps.set(entry.hash, entry)
+      if (sharedUserMap(entry) || (entry.sourcePack && entry.sourcePack !== 'user'))
+        this.maps.set(entry.hash, entry)
   }
   get user() {
     return this.welcome?.user
@@ -79,11 +86,14 @@ export class OnlineLobby {
   search(query: string, offset = 0) {
     this.connection.send({ type: 'search', query, offset })
   }
+  get minimumPlayers() {
+    return Math.max(2, this.maps.get(this.room?.launch.map.hash ?? '')?.lobby?.minPlayers ?? 1)
+  }
   get canStart() {
     return (
       this.host &&
       this.room?.phase === 'lobby' &&
-      this.room.seats.filter((s) => s.bot || s.user).length >= 2 &&
+      this.room.seats.filter((s) => s.bot || s.user).length >= this.minimumPlayers &&
       this.room.seats.every((s) => !s.user || (s.connected && s.ready))
     )
   }

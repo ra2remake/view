@@ -32,13 +32,16 @@ export interface SoundCatalog {
 }
 // Time is measured in simulation ticks, sampled at display refresh rate.
 export interface Animation {
+  smudge?: { crater: boolean; scorch: boolean; large: boolean; force: boolean }
   rate: number
   loop: number
   end: number
   repeats: number
+  lastTick?: number
   delay?: number
   reverse?: boolean
   powered?: boolean
+  poweredLight?: boolean
   garrisoned?: boolean
   sort?: number
   report?: string
@@ -52,8 +55,10 @@ export interface ActorStyle {
     barrel: number
     frames: [number, number, number]
     variants: Record<string, number>
+    chargeFrames?: number
   }
   voxel?: boolean
+  extraLight?: number
   spinning?: boolean
   walkRate?: number
   idleRate?: number
@@ -63,7 +68,10 @@ export interface ActorStyle {
   prone?: boolean
   naval?: boolean
   windows?: Point[]
+  bounds?: { left: number; top: number; right: number; bottom: number }
   layerOrder?: string[]
+  hiddenDamaged?: string[]
+  delayedFire?: boolean
   lift?: number
   turn?: number
   steady?: boolean
@@ -73,6 +81,7 @@ export interface ActorStyle {
   explosions: string[]
   fireOffsets: Point[]
   mounts: Record<string, [number, number, number]>
+  muzzleShift?: Point
   secondary: string[]
 }
 export interface TraceStyle {
@@ -84,6 +93,9 @@ export interface TraceStyle {
   occupiedFlash?: string
   infDeath?: number
   houseColor?: boolean
+  targetColorAdd?: number
+  bigLaser?: boolean
+  noImpact?: boolean
   bright?: boolean
   torpedo?: boolean
   invisible?: boolean
@@ -124,6 +136,8 @@ export interface TextureIndex {
   sounds?: SoundCatalog
   actors?: Record<string, ActorStyle>
   traces?: Record<string, TraceStyle>
+  /** Unit palette indices 16..31, keyed by the existing lobby swatch. */
+  remaps?: Record<string, number[]>
   colors: Record<string, number[]>
   frames: Record<string, Frame>
   sequences: Record<string, string[]>

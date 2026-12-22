@@ -80,6 +80,10 @@ export function importMap(
     theater,
     width,
     height,
+    ...(field.lobby ? { lobby: field.lobby } : {}),
+    ...(field.extension?.definitions?.controllers
+      ? { controllers: field.extension.definitions.controllers }
+      : {}),
     players: Math.min(options.limit || 16, field.starts.length),
     ore: field.fields.length,
     structures: field.structures.length,

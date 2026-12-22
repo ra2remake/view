@@ -13,7 +13,7 @@ export function num(value?: string, fallback = 0) {
 export const int = (s?: string, fallback = 0) => Math.trunc(num(s, fallback))
 export const pct = (s: string | undefined, fallback = 100) =>
   s ? Math.round(num(s) * (s.endsWith('%') ? 1 : 100)) : fallback
-const armor = [
+export const armorKeys = [
   'none',
   'flak',
   'plate',
@@ -29,5 +29,7 @@ const armor = [
 
 export function armorRatios(head: Section) {
   const ratios = names(head.verses)
-  return Object.fromEntries(armor.map((k, i) => [k, Math.max(0, Math.min(10000, pct(ratios[i], 100)))]))
+  return Object.fromEntries(
+    armorKeys.map((k, i) => [k, Math.max(0, Math.min(10000, pct(ratios[i], 100)))]),
+  )
 }

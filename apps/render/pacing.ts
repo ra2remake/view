@@ -1,3 +1,25 @@
+// Count completed draws in fixed one-second windows, independently of
+// the game speed and the cap on simulation catch-up.
+export class FrameCounter {
+  private end = 0
+  private count = 0
+  reset() {
+    this.end = this.count = 0
+  }
+  rendered(at: number) {
+    if (!this.end) this.end = at + 1000
+    if (at < this.end) {
+      this.count++
+      return
+    }
+    const skipped = Math.floor((at - this.end) / 1000)
+    const fps = skipped ? 0 : this.count
+    this.end += (skipped + 1) * 1000
+    this.count = 1
+    return fps
+  }
+}
+
 // The host owns wall time. The simulation is called only for complete,
 // consecutive ticks. A slow tick never feeds a larger, unbounded batch
 // straight into the next render. Interpolation stops at the latest sample.

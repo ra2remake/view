@@ -11,7 +11,11 @@ interface Selected {
 // if a control group was assembled in a different order.
 export class Selection extends Set<number> {
   private resolved: Selected | undefined
+  constructor(private readonly allow?: (id: number) => boolean) {
+    super()
+  }
   override add(id: number) {
+    if (this.allow && !this.allow(id)) return this
     this.resolved = undefined
     return super.add(id)
   }

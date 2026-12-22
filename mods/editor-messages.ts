@@ -1,5 +1,19 @@
 // Editor UI and validation messages. Keep authored map and mod content literal.
 export const editorMessages: Record<string, readonly [en: string, traditional: string]> = {
+  开局人数与席位限制: ['Player count and seat rules', '開局人數與席位限制'],
+  最少人数: ['Minimum players', '最少人數'],
+  最多人数: ['Maximum players', '最多人數'],
+  席位: ['Seat', '席位'],
+  '国家 ID': ['Country ID', '國家 ID'],
+  '禁用外部 BOT': ['Disable external bots', '禁用外部 BOT'],
+  '留空允许玩家选择。人数上下限相同即固定人数。禁用外部 BOT 后仍可在 BOT 面板添加本图专属策略。': [
+    'Leave fields blank for player choice. Set equal player limits for a fixed count. Map bots from the BOT panel remain available when external bots are disabled.',
+    '留空允許玩家選擇。人數上下限相同即固定人數。禁用外部 BOT 後仍可在 BOT 面板新增本圖專屬策略。',
+  ],
+  '颜色和出生位置从 1 开始编号。队伍 0 表示不组队。': [
+    'Colors and starting positions are numbered from 1. Team 0 plays alone.',
+    '顏色和出生位置從 1 開始編號。隊伍 0 表示不組隊。',
+  ],
   '本 MOD': ['This MOD', '本 MOD'],
   已覆盖: ['Overridden', '已覆寫'],
   '已覆盖 {0} 个属性 · 依赖值 → 本 MOD': [
