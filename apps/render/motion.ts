@@ -176,9 +176,44 @@ export function updateMotion(
   prior: Motion | undefined,
 ) {
   const m = r.combat!
-  const style = g.sprites.actor(r.type)
   const tick = g.time
   const priorMeta = before?.combat
+  const order = r.own?.order
+  const fire = g.firing.get(r.id)
+  // The network retains unchanged rows and local views share identical
+  // resting poses. A motion that has finished turning can advance just its
+  // clock. Orders, damage, firing and charge are independent of the pose.
+  if (
+    prior &&
+    before &&
+    m === priorMeta &&
+    r.type === before.type &&
+    r.hp === before.hp &&
+    r.maxHp === before.maxHp &&
+    !fire &&
+    order?.kind !== 'attack' &&
+    order?.kind !== 'bombard' &&
+    !m.moving &&
+    !m.working &&
+    !m.warming &&
+    !m.repairing &&
+    !m.recharge &&
+    !r.own?.status?.charge &&
+    !before.own?.status?.charge &&
+    !prior.rolling &&
+    prior.repairTicks === undefined &&
+    prior.chargePausedAt === undefined &&
+    prior.trigger === -1000 &&
+    prior.body === prior.desired &&
+    prior.body === (m.hull === undefined ? m.facing : m.hull / 32) &&
+    prior.aim === (m.turretFacing === undefined ? m.facing : m.turretFacing / 32)
+  ) {
+    prior.priorBody = prior.body
+    prior.priorAim = prior.aim
+    if (!m.disabled) prior.phase++
+    return prior
+  }
+  const style = g.sprites.actor(r.type)
   const body =
     m.hull !== undefined
       ? m.hull / 32
@@ -187,8 +222,6 @@ export function updateMotion(
         : style?.turret && prior
           ? prior.desired
           : m.facing
-  const order = r.own?.order
-  const fire = g.firing.get(r.id)
   const target =
     order?.kind === 'attack'
       ? g.row(order.target)

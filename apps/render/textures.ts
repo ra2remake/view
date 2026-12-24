@@ -42,8 +42,18 @@ interface Resident<S> {
   older?: Resident<S> | undefined
 }
 
+// The atlas is immutable. Keep the last resolved pose of frequently
+// drawn sequences without holding on to any evictable pixel surfaces.
+interface Pose {
+  sequence: readonly string[] | undefined
+  index: number
+  id: string
+  item: Frame | undefined
+}
+
 export class SpriteBank<Target, Surface> {
   private readonly variants = new Map<string, Resident<Surface>[]>()
+  private readonly poses = new Map<string, Pose>()
   private oldest?: Resident<Surface> | undefined
   private newest?: Resident<Surface> | undefined
   private count = 0
@@ -92,6 +102,7 @@ export class SpriteBank<Target, Surface> {
   }
   clear() {
     while (this.oldest) this.evict()
+    this.poses.clear()
   }
   animation(key: string) {
     return this.index.animations?.[key]
@@ -328,8 +339,20 @@ export class SpriteBank<Target, Surface> {
     return false
   }
   draw(target: Target, key: string, x: number, y: number, owner = 0, tick = 0, elevation = 1) {
-    const id = this.frame(key, tick),
-      item = this.index.frames[id]
+    let pose = this.poses.get(key)
+    if (!pose) {
+      if (this.poses.size >= 2048) this.poses.clear()
+      pose = { sequence: this.index.sequences[key], index: -1, id: key, item: undefined }
+      this.poses.set(key, pose)
+    }
+    const sequence = pose.sequence
+    const index = sequence?.length ? Math.max(0, Math.floor(tick)) % sequence.length : 0
+    if (pose.index !== index) {
+      pose.index = index
+      pose.id = sequence?.length ? sequence[index]! : key
+      pose.item = this.index.frames[pose.id]
+    }
+    const { id, item } = pose
     if (!item) return false
     const image = this.resolveFrame(id, item, owner, elevation)
     this.backend.blit(target, image, Math.round(x) + item[2], Math.round(y) + item[3])

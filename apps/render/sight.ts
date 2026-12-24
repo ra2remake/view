@@ -1,8 +1,7 @@
 import type { Json } from '@ra2remake/engine/packages/contracts/data.js'
 import { check, integer, record } from '@ra2remake/engine/packages/contracts/data.js'
-import { building } from '@ra2remake/engine/modules/tactics/api.js'
-import type { Rules, Row, Info, Point } from '@ra2remake/engine/modules/tactics/api.js'
-import type { View } from '@ra2remake/engine/packages/output/index.js'
+import { building, changedAmounts } from '@ra2remake/engine/modules/tactics/api.js'
+import type { Rules, Info, Point, Chart, ChartRow } from '@ra2remake/engine/modules/tactics/api.js'
 
 type Survey = NonNullable<Info['economy']>['fields']
 function sameCells(a: readonly number[] | undefined, b: readonly number[]) {
@@ -11,16 +10,18 @@ function sameCells(a: readonly number[] | undefined, b: readonly number[]) {
   for (let i = 0; i < b.length; i++) if (a[i] !== b[i]) return false
   return true
 }
-function sameOre(a: Survey | undefined, b: Survey) {
-  if (a === b) return true
-  if (!a || a.length !== b.length) return false
+function surveyChange(a: Survey | undefined, b: Survey) {
+  if (a === b) return 'none'
+  if (!a || a.length !== b.length) return 'layout'
+  let changed = false
   for (let i = 0; i < b.length; i++) {
     const p = a[i]!,
       q = b[i]!
-    if (p !== q && (p.x !== q.x || p.y !== q.y || p.kind !== q.kind || p.amount !== q.amount))
-      return false
+    if (p === q) continue
+    if (p.x !== q.x || p.y !== q.y || p.kind !== q.kind) return 'layout'
+    if (p.amount !== q.amount) changed = true
   }
-  return true
+  return changed ? 'amount' : 'none'
 }
 
 // Allied seats sometimes receive the very same frozen list of visible
@@ -79,6 +80,8 @@ export class SeatMemory {
   // Within one chart generation the explored Set is append-only. A
   // reset, jammer change or destroyed bridge always starts a new one.
   chartRevision = 0
+  // Positions, order, mineral types and terrain height. The battlefield
+  // resolves the current amount by key, the radar only needs the layout.
   oreRevision = 0
   // Kept in contact order. Each seat remembers only the properties that
   // can change its own building silhouettes, never the world's roster.
@@ -96,6 +99,8 @@ export class SeatMemory {
   private previousVisible?: readonly number[] | undefined
   private previousTemporary: readonly number[] = []
   private previousBlind: readonly number[] = []
+  private previousDamage: Readonly<Record<number, number>> | undefined
+  private previousBreaches: readonly number[] | undefined
   private previousFields?: Survey | undefined
   private temporary = new Set<number>()
   private blind = new Set<number>()
@@ -116,6 +121,7 @@ export class SeatMemory {
     this.sites.length = 0
     this.contacts.clear()
     this.previousVisible = undefined
+    this.previousDamage = this.previousBreaches = undefined
     this.mask.fill(0)
     this.previousFields = undefined
     this.visibilityRevision++
@@ -229,7 +235,7 @@ export class SeatMemory {
       !this.blind.has(key)
     )
   }
-  observe({ nextTick, info, rows }: View<Row, Info>) {
+  observe({ nextTick, info, rows }: Chart) {
     if (info.player !== this.player) throw Error('SIGHT_SEAT_MISMATCH')
     if (nextTick === this.last) return
     const budget = info.economy!,
@@ -291,16 +297,48 @@ export class SeatMemory {
     }
     // The output adapter freezes public arrays. A stable survey (including
     // a fully charted map) can keep its ore index between observations.
-    if ((maskChanged && !this.satellite) || global || !sameOre(this.previousFields, budget.fields)) {
+    const amounts = changedAmounts(this.previousFields, budget.fields)
+    const change = amounts ? 'amount' : surveyChange(this.previousFields, budget.fields)
+    let rebuild = global || change === 'layout'
+    if (!rebuild && maskChanged && !this.satellite) {
+      // Newly revealed ground may disprove an old deposit even if the
+      // current list of live fields didn't change at all.
+      let known = 0
+      for (const key of this.ore.keys()) if (this.sees(key)) known++
+      rebuild = known !== budget.fields.length
+    }
+    if (rebuild) {
       for (const key of this.ore.keys()) if (this.sees(key)) this.ore.delete(key)
       for (const f of budget.fields) this.ore.set(f.y * width + f.x, f)
       this.oreRevision++
+    } else if (amounts) {
+      for (const i of amounts) {
+        const field = budget.fields[i]!
+        this.ore.set(field.y * width + field.x, field)
+      }
+    } else if (change === 'amount') {
+      for (let i = 0; i < budget.fields.length; i++) {
+        const f = budget.fields[i]!
+        if (f.amount !== this.previousFields![i]!.amount) this.ore.set(f.y * width + f.x, f)
+      }
     }
     this.previousFields = budget.fields
     this.observeBuildings(
       rows,
       !prior || global || flashed || (maskChanged && (!this.satellite || this.blind.size > 0)),
     )
+    // Cells newly brought into sight can disprove an old break, even if
+    // the new report is empty. Skip only with the same visibility mask.
+    if (
+      !global &&
+      !flashed &&
+      !maskChanged &&
+      this.previousDamage === budget.bridgeDamage &&
+      sameCells(this.previousBreaches, budget.breached)
+    )
+      return
+    this.previousDamage = Object.isFrozen(budget.bridgeDamage) ? budget.bridgeDamage : undefined
+    this.previousBreaches = Object.isFrozen(budget.breached) ? budget.breached : undefined
     if (this.broken.size || budget.breached.length || Object.keys(budget.bridgeDamage).length) {
       const observed = new Set(budget.breached)
       for (const [key, damage] of Object.entries(budget.bridgeDamage))
@@ -324,7 +362,7 @@ export class SeatMemory {
     }
   }
 
-  private observeBuildings(rows: readonly Row[], checkVacancies: boolean) {
+  private observeBuildings(rows: readonly ChartRow[], checkVacancies: boolean) {
     const { width } = this.rules.map,
       temporary = this.temporary
     // Only rebuild ordered contacts if their appearance, ownership,
@@ -332,7 +370,7 @@ export class SeatMemory {
     let count = 0,
       changedSites = false
     for (const r of rows) {
-      const previous = this.groups.size && r.own?.status?.replaces
+      const previous = this.groups.size && r.own !== true && r.own?.status?.replaces
       if (previous) {
         for (const ids of this.groups.values()) {
           const i = ids.indexOf(previous)
