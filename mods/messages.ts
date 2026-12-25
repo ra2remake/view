@@ -5,6 +5,14 @@ import { editorMessages } from './editor-messages.js'
 export const messages: Record<string, readonly [en: string, traditional: string]> = {
   ...editorMessages,
   ...onlineMessages,
+  横屏: ['Landscape', '橫向'],
+  竖屏: ['Portrait', '直向'],
+  全屏: ['Fullscreen', '全螢幕'],
+  退出全屏: ['Exit fullscreen', '退出全螢幕'],
+  '浏览器未允许全屏。可尝试从主屏幕打开游戏。': [
+    'Fullscreen unavailable. Try opening the game from your home screen.',
+    '瀏覽器未允許全螢幕。可嘗試從主畫面開啟遊戲。',
+  ],
   官方地图库: ['Official maps', '官方地圖庫'],
 
   导入资源: ['Import assets', '匯入資源'],

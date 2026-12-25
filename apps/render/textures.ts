@@ -20,7 +20,13 @@ export interface SpriteBackend<Target, Surface> {
   release?(surface: Surface): void
 }
 
-const tints = { iron: 0x414751, force: 0x76d9ff, erasing: 0x91f4ff, berserk: 0xfa503a }
+const tints = {
+  iron: 0x414751,
+  force: 0x76d9ff,
+  erasing: 0x91f4ff,
+  berserk: 0xfa503a,
+  submerged: 0x427993,
+}
 
 type Tint = keyof typeof tints | { colorAdd: number; light: number }
 

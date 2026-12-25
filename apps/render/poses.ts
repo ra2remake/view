@@ -174,11 +174,15 @@ export function mobilePose(g: PoseSource, s: Sprite, now: number) {
           : secondary
             ? 'secondaryfire'
             : 'fireup'
+  const gun = g.rules.units[r.type]!.weapons[0]
   const pose = (meta.warming || shot) && available(firing) ? firing : 'fireup'
   if (
     (meta.warming || (shot && animationAge < Math.max(3, b.duration(label(pose))))) &&
     available(pose) &&
-    (!moving || s.air || style?.naval)
+    (!moving ||
+      s.air ||
+      style?.naval ||
+      (meta.warming && !!gun && g.rules.strategy?.weapons[gun]?.effect === 'bite'))
   )
     return choose(pose, animationAge, false)
   if (meta.working && available('shovel')) return choose('shovel', now - motion.activity)

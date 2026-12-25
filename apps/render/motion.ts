@@ -459,6 +459,7 @@ export interface Sprite {
   open?: boolean
   roof?: boolean
   launched?: boolean
+  diveDepth?: number
   cheer?: number
   pose?: { key: string; frame: number } | undefined
 }
@@ -557,6 +558,9 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
   return {
     row,
     pos,
+    ...(meta.diveDepth !== undefined
+      ? { diveDepth: lerp(prior?.combat?.diveDepth ?? meta.diveDepth, meta.diveDepth, f) / 100 }
+      : {}),
     air: lift > 0 || !!drop,
     lift: drop ? (height === undefined ? 90 * (1 - age / duration) : heightPixels(height)) : lift + hover,
     building: building(d),
