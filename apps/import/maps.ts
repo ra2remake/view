@@ -13,6 +13,7 @@ export interface ImportOptions {
   path?: string
   origin?: MapEntry['origin']
   title?: string
+  alternateName?: string
   edition?: string
   official?: boolean
   limit?: number
@@ -26,6 +27,46 @@ export function latin1(bytes: Uint8Array) {
 }
 function base64(data: Uint8Array) {
   return btoa(latin1(data))
+}
+// parseIni receives a byte-preserving Latin-1 string so packed sections
+// stay untouched. Decode only the display text, including legacy GBK maps.
+const utf8 = new TextDecoder('utf-8', { fatal: true })
+const gb = new TextDecoder('gb18030', { fatal: true })
+function basicTitle(raw: string) {
+  if (!raw || raw.length > 1024) return
+  const bytes = Uint8Array.from(raw, (c) => c.charCodeAt(0))
+  for (const decoder of [utf8, gb]) {
+    let text: string
+    try {
+      text = decoder.decode(bytes)
+    } catch {
+      continue
+    }
+    const title = text.replace(/^\[(?:[1-9]|1[0-6])\]\s*/, '').trim()
+    if (
+      !title ||
+      /[\u0000-\u001f\u007f-\u009f\ue000-\uf8ff\ufffd]|锟斤拷|\?{3}/.test(title) ||
+      /^(?:no\s*name(?:\s*\(\d+~\d+\))?|unnamed|untitled|new map|未命名|<none>|none)$/i.test(title)
+    )
+      return
+    return title.slice(0, 192)
+  }
+  return undefined
+}
+
+export function mapDisplayTitle(options: ImportOptions, raw = '') {
+  const name = options.name.slice(0, 192)
+  const title = options.title?.trim()
+  if (options.official) return title || name
+  // The community launcher often generates Description from the file stem.
+  // Preserve curated descriptions and localized filenames over transliterations.
+  if (title && title.toLowerCase() !== name.toLowerCase() && !/^-?\d+$/.test(title)) return title
+  const embedded = basicTitle(raw)
+  if (embedded) {
+    if (/\p{Script=Han}/u.test(name) && !/\p{Script=Han}/u.test(embedded)) return name.trim()
+    if (!/^-?\d+$/.test(embedded) || /^-?\d+$/.test(name)) return embedded
+  }
+  return options.alternateName ?? (title && !/^-?\d+$/.test(title) ? title : name)
 }
 function preview(d: Ini, players: number) {
   const { width, height, bounds, lighting, starts: raw } = mapHeader(d)
@@ -75,7 +116,7 @@ export function importMap(
     origin,
     path: hash + '.json.gz',
     name,
-    title: options.title ?? name,
+    title: mapDisplayTitle(options, d.get('basic')?.name),
     hash,
     theater,
     width,
