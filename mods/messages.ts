@@ -5,6 +5,25 @@ import { editorMessages } from './editor-messages.js'
 export const messages: Record<string, readonly [en: string, traditional: string]> = {
   ...editorMessages,
   ...onlineMessages,
+  出生位置由地图固定: ['Start positions are fixed by the map', '出生位置由地圖固定'],
+  '固定基地 · 选择指挥官席位加入，双方人数必须相等。': [
+    'Fixed bases · Choose a commander seat. Both teams must be equal.',
+    '固定基地 · 選擇指揮官席位加入，雙方人數必須相等。',
+  ],
+  '本图使用独立的经济和科技规则。': [
+    'This map sets its own economy and tech rules.',
+    '本圖使用獨立的經濟和科技規則。',
+  ],
+  双方参战席位数必须相等: ['Both teams must have the same number of players', '雙方參戰席位數必須相等'],
+  下波援军: ['Next wave', '下波援軍'],
+  科技解锁: ['Next tier', '科技解鎖'],
+  请在步兵或载具页生产部队: ['Train units on the Infantry and Vehicles tabs', '請在步兵或載具頁生產部隊'],
+  '{0} · 每秒 +${1} · 击杀赏金 {2}% · 开局奖励 ${3}': [
+    '{0} · +${1}/s · {2}% bounty · ${3} start bonus',
+    '{0} · 每秒 +${1} · 擊殺賞金 {2}% · 開局獎勵 ${3}',
+  ],
+  '{0} 解锁': ['Unlocks at {0}', '{0} 解鎖'],
+  开局可用: ['Available at start', '開局可用'],
   触屏模式: ['Touch mode', '觸控模式'],
   观察: ['View', '觀察'],
   观察模式: ['View mode', '觀察模式'],
@@ -895,6 +914,14 @@ export const messages: Record<string, readonly [en: string, traditional: string]
     '已啟用電腦託管 · B 切換手動',
   ],
   '基地车已选中 · 按 D 展开基地': ['MCV selected · Press D to deploy', '基地車已選取 · 按 D 展開基地'],
+  '请在步兵或载具页生产部队，按 O 查看解锁时间': [
+    'Train infantry or build vehicles. Press O for unlock times.',
+    '請在步兵或載具頁生產部隊，按 O 查看解鎖時間',
+  ],
+  '选择国家可查看加成与特色兵种。': [
+    'Select a country to see bonuses and special units.',
+    '選擇國家可查看加成與特色兵種。',
+  ],
   '、': [', ', '、'],
   '第 {0} 队获胜 · 玩家 {1}': ['Team {0} wins · Players {1}', '第 {0} 隊獲勝 · 玩家 {1}'],
   '玩家 {0} · {1} 获胜': ['Player {0} · {1} wins', '玩家 {0} · {1} 獲勝'],

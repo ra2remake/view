@@ -13,6 +13,7 @@ import {
   type Start,
 } from '@ra2remake/client/index.js'
 import { check } from '@ra2remake/engine/packages/contracts/data.js'
+import { balanced } from '@ra2remake/engine/apps/lobby.js'
 import { defaultPlan, type Catalog } from '@ra2remake/engine/apps/mods.js'
 import type { Pack } from '@ra2remake/engine/packages/content/index.js'
 import type { Entry } from './bridge.js'
@@ -23,6 +24,7 @@ function sharedUserMap(entry: Entry) {
   )
 }
 export function networkMap(entry: Entry, enabled: readonly string[]) {
+  if (entry.lobby?.requires?.some((id) => !enabled.includes(id))) return false
   return (
     sharedUserMap(entry) ||
     (entry.sourcePack !== 'user' &&
@@ -94,6 +96,10 @@ export class OnlineLobby {
       this.host &&
       this.room?.phase === 'lobby' &&
       this.room.seats.filter((s) => s.bot || s.user).length >= this.minimumPlayers &&
+      balanced(
+        this.maps.get(this.room.launch.map.hash)?.lobby,
+        this.room.seats.filter((s) => s.bot || s.user).map((s) => s.player),
+      ) &&
       this.room.seats.every((s) => !s.user || (s.connected && s.ready))
     )
   }
