@@ -306,7 +306,7 @@ export function updateMotion(
     m.offset &&
     priorMeta.offset &&
     (priorMeta.offset.x !== m.offset.x || priorMeta.offset.y !== m.offset.y) &&
-    g.catalog[r.type]?.group === 'infantry' &&
+    (g.catalog[r.type]?.group === 'infantry' || g.catalog[r.type]?.group === 'vehicle') &&
     g.rules.units[r.type]!.movement !== 'air'
   const rolling =
     !m.lifted && !m.disabled && (!!m.moving || stepped || !!walking || (!!prior.rolling && turning))
@@ -471,6 +471,17 @@ export function heightPixels(height: number) {
   return height * 0.14350360082660085 + Math.max(0, Math.min(1, (height - 676) / 104))
 }
 
+// The shadow follows the interpolated ground. Jumpjet altitude is
+// relative to the reserved cell until the engine crosses its edge.
+// Cancel that part of the ground slope for the hull, once per sample.
+function flightSlope(land: Projection, row: Row) {
+  const meta = row.combat!
+  const end = meta.moving ?? meta.rest
+  if (!end || !meta.travel) return 0
+  const slope = land.iso(end).y - land.iso(row).y - 15 * (end.x - row.x + end.y - row.y)
+  return (slope * meta.travel) / 1000
+}
+
 export function sprite(game: MotionFrame, land: Projection, row: Row, f: number, now: number): Sprite {
   const meta = row.combat!,
     d = game.catalog[row.type]!
@@ -481,8 +492,9 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
   const z =
     meta.altitude ??
     (meta.parked && (d.jumpjet || d.fixedWing) ? 0 : undefined) ??
-    (flying && d.fixedWing && !meta.parked && !meta.takeoff && game.rules.strategy?.timing
-      ? (d.flightLevel ?? game.rules.strategy.timing.flightLevel)
+    (flying && !meta.parked && !meta.takeoff && game.rules.strategy?.timing
+      ? (d.jumpjet?.height ??
+        (d.fixedWing ? (d.flightLevel ?? game.rules.strategy.timing.flightLevel) : undefined))
       : undefined)
   const dropping = !flying && !meta.lifted && prior?.combat?.lifted && prior.combat.altitude !== undefined
   const height = dropping
@@ -499,7 +511,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
   const floating = meta.lifted
     ? Math.min(1, Math.max(0, (now - (motion?.raised ?? -1000)) / 8))
     : Math.max(0, 1 - (now - (motion?.lowered ?? -1000)) / 6)
-  const lift =
+  let lift =
     height !== undefined && (flying || meta.lifted || dropping)
       ? heightPixels(height)
       : flying
@@ -508,6 +520,11 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
         : floating
           ? floating * (40 + Math.sin((now + row.id) * 0.4) * 3)
           : 0
+  if (d.jumpjet && height !== undefined && game.rules.map.levels) {
+    const slope = flightSlope(land, row)
+    const before = prior?.combat && prior.type === row.type ? flightSlope(land, prior) : slope
+    lift = Math.max(0, lift + lerp(before, slope, f))
+  }
   const hover =
     meta.hover === undefined || floating
       ? 0

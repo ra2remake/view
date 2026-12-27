@@ -309,6 +309,27 @@ export class SpriteBank<Target, Surface> {
     const item = this.index.frames[key]
     return item ? this.resolveFrame(key, item, owner, elevation) : undefined
   }
+  // Used by terrain clipping. Decode each distinct silhouette once on
+  // the CPU, including packed transparency and the TMP extra image.
+  silhouette(id: string) {
+    const item = this.index.frames[id]
+    if (!item) return
+    const [width, height, left, top] = item
+    const { data } = this.decode(id, item, 0, 1).pixels
+    const runs: { y: number; left: number; right: number }[] = []
+    for (let y = 0; y < height; y++) {
+      let start = -1
+      for (let x = 0; x <= width; x++) {
+        if (x < width && data[(y * width + x) * 4 + 3]! >= 128) {
+          if (start < 0) start = x
+        } else if (start >= 0) {
+          runs.push({ y: y + top, left: left + start, right: left + x })
+          start = -1
+        }
+      }
+    }
+    return { top, runs }
+  }
   // Hit-test in source pixels without forcing a GPU readback.
   opaque(key: string, x: number, y: number, tick = 0) {
     const id = this.frame(key, tick),

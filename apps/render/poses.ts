@@ -18,7 +18,8 @@ export function isWater(
 ) {
   const k = p.y * g.rules.map.width + p.x
   const tile =
-    (g.broken?.has(k) && g.rules.map.match?.underDeck?.[k]?.[0]) || g.rules.map.tiles[p.y]?.[p.x]
+    ((p.under || g.broken?.has(k)) && g.rules.map.match?.underDeck?.[k]?.[0]) ||
+    g.rules.map.tiles[p.y]?.[p.x]
   return !!tile && !!g.rules.terrain[tile]?.marine
 }
 

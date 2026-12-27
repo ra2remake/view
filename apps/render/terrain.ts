@@ -33,6 +33,7 @@ export function mapBounds({ width, bounds }: Pick<Landscape, 'width' | 'bounds'>
 export class Terrain {
   readonly levels: Uint8Array
   readonly highest: number
+  readonly tiles: (Tile | undefined)[]
   readonly decor: { sprite: Decor; pos: Point; flat: boolean }[] = []
   constructor(
     private readonly board: Board,
@@ -42,6 +43,7 @@ export class Terrain {
     const { width, height, levels } = board
     const { surface, decorations } = landscape
     this.levels = new Uint8Array(width * height)
+    this.tiles = new Array(width * height)
     const original = new Uint8Array(this.levels.length)
     let max = 0
     for (let i = 0; i < surface.length; i += 5) {
@@ -52,13 +54,15 @@ export class Terrain {
       original[k] = z
       this.levels[k] = parseInt(levels?.[y]?.[x] ?? '0', 32)
       max = Math.max(max, this.levels[k]!)
-      visit({
+      const tile = {
         ...project(x, y, z),
         elevation: z,
         at: { x, y },
         key: 'tile:' + surface[i + 3] + ':' + surface[i + 4],
         variant: (x * 31 + y * 127 + x * y * 11) % 97,
-      })
+      }
+      this.tiles[k] = tile
+      visit(tile)
     }
     this.highest = max
     for (const sprite of decorations) {
