@@ -549,7 +549,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
     const flight = game.rules.strategy?.weapons[meta.missile.weapon]?.flight
     const peak = flight ? (flight.altitude * 36.74) / CELL : 130
     const prior = game.previous.get(row.id)?.combat?.missile
-    const height = meta.missile.lift
+    const height = meta.missile.visualLift ?? meta.missile.lift
     const heading = meta.missile.heading ?? meta.facing
     return {
       row,
@@ -558,7 +558,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
       lift:
         height === undefined
           ? 10 + 4 * peak * t * (1 - t)
-          : heightPixels(lerp(prior?.lift ?? height, height, f)),
+          : heightPixels(lerp(prior?.visualLift ?? prior?.lift ?? height, height, f)),
       building: false,
       heading,
       aim: heading,
