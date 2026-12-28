@@ -66,6 +66,7 @@ export interface Motion {
   activity: number
   active: boolean
   serviced?: boolean
+  serviceLength?: number
   stopped: number
   trigger: number
   phase: number
@@ -335,6 +336,8 @@ export function updateMotion(
   if (m.working !== priorMeta.working) {
     if (g.catalog[r.type]?.producers.includes('naval'))
       prior.serviced = !m.working && tick - prior.activity >= (g.catalog[r.type]?.gateTime ?? 0)
+    else if (!m.working && g.rules.units[r.type]!.tags.includes('depot'))
+      prior.serviceLength = tick - prior.activity
     prior.activity = tick
     prior.active = m.working
   }
