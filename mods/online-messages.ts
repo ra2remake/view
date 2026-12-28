@@ -10,6 +10,12 @@ export const onlineMessages = {
   进入观战席: ['Spectate', '進入觀戰席'],
   跟随玩家: ['Follow a player', '跟隨玩家'],
   全局视野: ['All vision', '全域視野'],
+  战局总览: ['Overview', '戰局總覽'],
+  '跟随 {0}': ['Follow {0}', '跟隨 {0}'],
+  矿车: ['Miners', '礦車'],
+  车厂: ['WF', '車廠'],
+  实验室: ['Lab', '實驗室'],
+  油井: ['Oil', '油井'],
   禁用观战: ['Spectating off', '停用觀戰'],
   关闭后仅在对局结束时提供下载: [
     'When off, the replay is only available to download at the end of this match.',

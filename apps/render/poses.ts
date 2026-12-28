@@ -194,7 +194,8 @@ export function mobilePose(g: PoseSource, s: Sprite, now: number) {
         ? 'swim'
         : prone
           ? 'crawl'
-          : meta.harvest === 'carry' || (!g.rules.strategy?.timing && r.own?.status?.cargo)
+          : meta.harvest === 'carry' ||
+              (!g.rules.strategy?.timing && (r.own?.status ?? meta.inspection)?.cargo)
             ? 'carry'
             : 'walk'
     if (available(pose)) {
