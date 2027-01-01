@@ -1,4 +1,11 @@
 export const onlineMessages = {
+  '刷新比赛 Bot': ['Refresh match bots', '重新整理比賽 Bot'],
+  '比赛 Bot 不支持当前规则': ['Match bots do not support these rules.', '比賽 Bot 不支援目前的規則'],
+  '比赛 Bot 已撤销，请重新选择': ['Match bot withdrawn. Select another.', '比賽 Bot 已撤銷，請重新選擇'],
+  '比赛 Bot 服务暂不可用': ['Match bot service unavailable.', '比賽 Bot 服務暫不可用'],
+  '比赛 Bot 版本冲突': ['Conflicting match bot versions.', '比賽 Bot 版本衝突'],
+  '比赛 Bot 版本校验失败': ['Match bot version verification failed.', '比賽 Bot 版本驗證失敗'],
+  '比赛 Bot 不支持存档': ['Match bots do not support saves.', '比賽 Bot 不支援存檔'],
   公开录像: ['Public replays', '公開錄影'],
   下载本局录像: ['Download this replay', '下載本局錄影'],
   下载录像: ['Download replay', '下載錄影'],

@@ -5,6 +5,8 @@ import {
   modRef,
   missingMods,
   type Chat,
+  type CompetitionBot,
+  type Credentials,
   type CreateRoom,
   type LobbyMessage,
   type ModRef,
@@ -39,6 +41,13 @@ export class OnlineLobby {
   readonly maps = new Map<string, Entry>()
   readonly shared = new Set<string>()
   welcome: Extract<ServerMessage, { type: 'welcome' }> | undefined
+  directory: CompetitionBot[] = []
+  refreshBots() {
+    if (this.room && this.host && this.room.phase === 'lobby') {
+      this.directory = []
+      this.connection.send({ type: 'catalog', room: this.room.id, revision: this.room.revision })
+    }
+  }
   rooms: Room[] = []
   room: Room | undefined
   messages: Chat[] = []
@@ -103,18 +112,19 @@ export class OnlineLobby {
       this.room.seats.every((s) => !s.user || (s.connected && s.ready))
     )
   }
-  connect(address: string, user: string, imports: readonly Pack[] = []) {
+  connect(address: string, user: string, imports: readonly Pack[] = [], credentials: Credentials = {}) {
     this.reset()
     // An imported declarative MOD can only match a package already on the server.
     // Only its ID, version and digest cross the wire.
     const mods = [...this.mods, ...imports.map((pack) => modRef(pack))]
-    this.connection.connect(address, user, { mods, maps: [...this.maps.keys()] })
+    this.connection.connect(address, user, { mods, maps: [...this.maps.keys()], ...credentials })
   }
   close() {
     this.connection.close()
     this.reset()
   }
   private reset() {
+    this.directory = []
     this.welcome = undefined
     this.room = undefined
     this.rooms = []
@@ -132,12 +142,29 @@ export class OnlineLobby {
       case 'rooms':
         this.rooms = message.rooms
         break
-      case 'room':
+      case 'catalog':
+        if (this.room?.id !== message.room || this.room.revision !== message.revision) return
+        this.directory = message.bots
+        break
+      case 'room': {
         if (this.room?.id !== message.room.id) this.messages = []
+        const changed = this.room?.id !== message.room.id || this.room?.revision !== message.room.revision
         this.room = message.room
+        const owner = this.welcome?.extensions?.provider
+        if (changed) {
+          this.directory = []
+          if (
+            owner &&
+            this.room.launch.enabled.includes(owner) &&
+            this.room.restored === undefined &&
+            !this.maps.get(this.room.launch.map.hash)?.lobby?.disableBots
+          )
+            this.refreshBots()
+        }
         this.gallery = undefined
         this.history = undefined
         break
+      }
       case 'chat':
         this.messages.push({ user: message.user, text: message.text, time: message.time })
         if (this.messages.length > 100) this.messages.shift()
