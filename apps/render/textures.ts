@@ -1,5 +1,6 @@
 import { animationFrame, duration } from './animation.js'
 import { laserColor } from './laser.js'
+import { overlaps, type Region } from './isometric.js'
 import { coefficients } from './environment.js'
 import type { Frame, TextureIndex, MapLighting } from '../bridge.js'
 import { defaultColors as colors } from '@ra2remake/engine/apps/bridge.js'
@@ -18,6 +19,7 @@ export interface SpriteBackend<Target, Surface> {
   upload(image: Pixels): Surface
   blit(target: Target, surface: Surface, x: number, y: number): void
   release?(surface: Surface): void
+  culled?(): void
 }
 
 const tints = {
@@ -48,9 +50,10 @@ interface Resident<S> {
   older?: Resident<S> | undefined
 }
 
-// The atlas is immutable. Keep the last resolved pose of frequently
-// drawn sequences without holding on to any evictable pixel surfaces.
-interface Pose {
+// A pose may point at a live LRU bucket. Eviction always removes its
+// entry, even for the last variant, so a pose cannot pin a released image.
+interface Pose<S> {
+  variants: Resident<S>[] | undefined
   sequence: readonly string[] | undefined
   index: number
   id: string
@@ -58,8 +61,10 @@ interface Pose {
 }
 
 export class SpriteBank<Target, Surface> {
+  // Set only for a run of draws using the same world transform.
+  clip: Region | undefined
   private readonly variants = new Map<string, Resident<Surface>[]>()
-  private readonly poses = new Map<string, Pose>()
+  private readonly poses = new Map<string, Pose<Surface>>()
   private oldest?: Resident<Surface> | undefined
   private newest?: Resident<Surface> | undefined
   private count = 0
@@ -100,8 +105,10 @@ export class SpriteBank<Target, Surface> {
     this.oldest = entry.newer
     if (this.oldest) this.oldest.older = undefined
     else this.newest = undefined
-    if (variants.length === 1) this.variants.delete(entry.id)
-    else variants.splice(variants.indexOf(entry), 1)
+    if (variants.length === 1) {
+      variants.length = 0
+      this.variants.delete(entry.id)
+    } else variants.splice(variants.indexOf(entry), 1)
     this.count--
     this.used -= entry.area
     this.backend.release?.(entry.image)
@@ -177,11 +184,18 @@ export class SpriteBank<Target, Surface> {
     }
   }
 
-  private resolveFrame(key: string, item: Frame, owner: number, elevation: number): Surface {
+  private resolveFrame(
+    key: string,
+    item: Frame,
+    owner: number,
+    elevation: number,
+    pose?: Pose<Surface>,
+  ): Surface {
     if (item[5] !== 'unit') owner = 0
     if (!this.lighting?.level || !key.startsWith('tile:')) elevation = 1
-    const variants = this.variants.get(key)
+    const variants = pose?.variants?.length ? pose.variants : this.variants.get(key)
     if (variants) {
+      if (pose) pose.variants = variants
       for (let i = 0; i < variants.length; i++) {
         const entry = variants[i]!
         if (
@@ -209,9 +223,10 @@ export class SpriteBank<Target, Surface> {
       image,
       area,
     }
-    const bucket = this.variants.get(key)
-    if (bucket) bucket.push(entry)
-    else this.variants.set(key, [entry])
+    const bucket = this.variants.get(key) ?? []
+    if (!bucket.length) this.variants.set(key, bucket)
+    bucket.push(entry)
+    if (pose) pose.variants = bucket
     this.count++
     this.used += area
     this.touch(entry)
@@ -369,20 +384,35 @@ export class SpriteBank<Target, Surface> {
     let pose = this.poses.get(key)
     if (!pose) {
       if (this.poses.size >= 2048) this.poses.clear()
-      pose = { sequence: this.index.sequences[key], index: -1, id: key, item: undefined }
+      pose = {
+        sequence: this.index.sequences[key],
+        index: -1,
+        id: key,
+        item: undefined,
+        variants: undefined,
+      }
       this.poses.set(key, pose)
     }
     const sequence = pose.sequence
     const index = sequence?.length ? Math.max(0, Math.floor(tick)) % sequence.length : 0
     if (pose.index !== index) {
       pose.index = index
+      pose.variants = undefined
       pose.id = sequence?.length ? sequence[index]! : key
       pose.item = this.index.frames[pose.id]
     }
     const { id, item } = pose
     if (!item) return false
-    const image = this.resolveFrame(id, item, owner, elevation)
-    this.backend.blit(target, image, Math.round(x) + item[2], Math.round(y) + item[3])
+    const left = Math.round(x) + item[2],
+      top = Math.round(y) + item[3]
+    // A known offscreen frame still suppresses fallback art. Skip the
+    // lookup, palette expansion and upload before touching the LRU.
+    if (this.clip && !overlaps(this.clip, left, top, item[0], item[1])) {
+      this.backend.culled?.()
+      return true
+    }
+    const image = this.resolveFrame(id, item, owner, elevation, pose)
+    this.backend.blit(target, image, left, top)
     return true
   }
 }

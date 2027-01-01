@@ -92,6 +92,7 @@ export class SeatMemory {
     own: boolean
     damaged: boolean
     temporary: boolean
+    row: ChartRow | undefined
   }[] = []
   private readonly buildings = new Set<string>()
   private readonly mask: Uint8Array
@@ -377,9 +378,17 @@ export class SeatMemory {
           if (i !== -1) ids[i] = r.id
         }
       }
+      // Local charts reuse frozen silhouettes. A short-lived reveal can
+      // still change whether this building belongs in persistent memory.
+      const before = this.sites[count]
+      if (before?.row === r && !before.temporary && !temporary.size) {
+        count++
+        continue
+      }
       if (!this.buildings.has(r.type)) continue
+      count++
       const key = r.y * width + r.x,
-        before = this.sites[count++],
+        row = !('combat' in r) && Object.isFrozen(r) ? r : undefined,
         own = !!r.own,
         damaged = r.hp * 2 <= r.maxHp,
         fleeting = !!temporary.size && temporary.has(key)
@@ -391,9 +400,19 @@ export class SeatMemory {
         before.own === own &&
         before.damaged === damaged &&
         before.temporary === fleeting
-      )
+      ) {
+        before.row = row
         continue
-      this.sites[count - 1] = { key, owner: r.owner, type: r.type, own, damaged, temporary: fleeting }
+      }
+      this.sites[count - 1] = {
+        key,
+        owner: r.owner,
+        type: r.type,
+        own,
+        damaged,
+        temporary: fleeting,
+        row,
+      }
       changedSites = true
     }
     if (changedSites || this.sites.length !== count) {

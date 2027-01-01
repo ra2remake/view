@@ -42,6 +42,12 @@ export function viewBounds(view: Viewport, padding = 0): Region {
     bottom: view.center.y + h,
   }
 }
+// Image rectangles can extend into the view even if their anchor is
+// outside it. Allow touching edges for fractional camera transforms.
+export function overlaps(bounds: Region, x: number, y: number, width: number, height: number) {
+  return x <= bounds.right && y <= bounds.bottom && x + width >= bounds.left && y + height >= bounds.top
+}
+
 export function contains(bounds: Region, x: number, y: number) {
   return x >= bounds.left && x <= bounds.right && y >= bounds.top && y <= bounds.bottom
 }

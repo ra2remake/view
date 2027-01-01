@@ -187,7 +187,7 @@ export function updateMotion(
   if (
     prior &&
     before &&
-    m === priorMeta &&
+    priorMeta &&
     r.type === before.type &&
     r.hp === before.hp &&
     r.maxHp === before.maxHp &&
@@ -207,7 +207,25 @@ export function updateMotion(
     prior.trigger === -1000 &&
     prior.body === prior.desired &&
     prior.body === (m.hull === undefined ? m.facing : m.hull / 32) &&
-    prior.aim === (m.turretFacing === undefined ? m.facing : m.turretFacing / 32)
+    prior.aim === (m.turretFacing === undefined ? m.facing : m.turretFacing / 32) &&
+    // A local observation can recreate an identical stationary pose.
+    // Check every transition that changes an animation clock. The
+    // renderer still uses the current row for damage, tint and selection.
+    (m === priorMeta ||
+      (!priorMeta.moving &&
+        !priorMeta.working &&
+        !priorMeta.warming &&
+        !priorMeta.construction &&
+        !priorMeta.recharge &&
+        m.disabled === priorMeta.disabled &&
+        m.deployed === priorMeta.deployed &&
+        m.lifted === priorMeta.lifted &&
+        m.attached === priorMeta.attached &&
+        m.parked === priorMeta.parked &&
+        m.hull === priorMeta.hull &&
+        m.passengers === priorMeta.passengers &&
+        m.offset?.x === priorMeta.offset?.x &&
+        m.offset?.y === priorMeta.offset?.y))
   ) {
     prior.priorBody = prior.body
     prior.priorAim = prior.aim
@@ -436,8 +454,9 @@ export function interpolate(
     r.y === prior.y &&
     r.under === prior.under &&
     !r.combat?.missile &&
-    !r.combat?.offset &&
-    !prior.combat.offset &&
+    !prior.combat.missile &&
+    r.combat?.offset?.x === prior.combat.offset?.x &&
+    r.combat?.offset?.y === prior.combat.offset?.y &&
     !r.combat?.moving &&
     !r.combat?.rest &&
     !prior.combat.moving &&
@@ -488,10 +507,42 @@ function flightSlope(land: Projection, row: Row) {
 export function sprite(game: MotionFrame, land: Projection, row: Row, f: number, now: number): Sprite {
   const meta = row.combat!,
     d = game.catalog[row.type]!
-  const motion = game.motion.get(row.id),
-    style = game.sprites.actor(row.type)
+  const motion = game.motion.get(row.id)
   const flying = game.rules.units[row.type]!.movement === 'air'
   const prior = game.previous.get(row.id)
+  const pos = interpolate(
+    land,
+    row,
+    prior,
+    d.group === 'infantry' && (!flying || meta.parked),
+    f,
+    !!d.fixedWing,
+  )
+  // Ordinary ground units and buildings have no vertical interpolation.
+  // Keep the landing frames of a released tractor target on the full path.
+  if (
+    !flying &&
+    !meta.missile &&
+    !meta.lifted &&
+    !prior?.combat?.lifted &&
+    !meta.inbound &&
+    meta.landing === undefined &&
+    meta.hover === undefined &&
+    meta.diveDepth === undefined &&
+    !d.jumpjet &&
+    now >= (motion?.lowered ?? -1000) + 6
+  ) {
+    return {
+      row,
+      pos,
+      air: false,
+      lift: 0,
+      building: building(d),
+      heading: motion ? rotate(motion.priorBody, motion.body, f) : meta.facing,
+      aim: motion ? rotate(motion.priorAim, motion.aim, f) : meta.facing,
+    }
+  }
+  const style = game.sprites.actor(row.type)
   const z =
     meta.altitude ??
     (meta.parked && (d.jumpjet || d.fixedWing) ? 0 : undefined) ??
@@ -535,23 +586,11 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
   const drop = meta.landing !== undefined && meta.landing > now
   const duration = drop ? descentTicks(game.rules.strategy?.timing) : 0
   const age = drop ? Math.max(0, duration + now - meta.landing!) : 0
-  const pos = interpolate(
-    land,
-    row,
-    game.previous.get(row.id),
-    d.group === 'infantry' && (!flying || meta.parked),
-    f,
-    !!d.fixedWing,
-  )
   if (meta.missile) {
-    const t = lerp(
-      game.previous.get(row.id)?.combat?.missile?.progress ?? meta.missile.progress,
-      meta.missile.progress,
-      f,
-    )
+    const t = lerp(prior?.combat?.missile?.progress ?? meta.missile.progress, meta.missile.progress, f)
     const flight = game.rules.strategy?.weapons[meta.missile.weapon]?.flight
     const peak = flight ? (flight.altitude * 36.74) / CELL : 130
-    const prior = game.previous.get(row.id)?.combat?.missile
+    const previousMissile = prior?.combat?.missile
     const height = meta.missile.visualLift ?? meta.missile.lift
     const heading = meta.missile.heading ?? meta.facing
     return {
@@ -561,7 +600,7 @@ export function sprite(game: MotionFrame, land: Projection, row: Row, f: number,
       lift:
         height === undefined
           ? 10 + 4 * peak * t * (1 - t)
-          : heightPixels(lerp(prior?.visualLift ?? prior?.lift ?? height, height, f)),
+          : heightPixels(lerp(previousMissile?.visualLift ?? previousMissile?.lift ?? height, height, f)),
       building: false,
       heading,
       aim: heading,
